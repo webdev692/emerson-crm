@@ -1,3 +1,4 @@
+import { requireCommercialOrderOffer } from './commercial-offers.mts'
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { eq, sql } from 'drizzle-orm'
 import { database } from '../../../db/index'
@@ -8,7 +9,10 @@ import {
   members,
   records,
 } from '../../../db/schema'
-import { canWriteCommercial } from '../../../src/lib/commercial'
+import {
+  canWriteCommercial,
+  institutionalSchedulingPaused,
+} from '../../../src/lib/commercial'
 import { verifyCommercialMilestone } from './commercial-milestone.mts'
 import {
   cleanText,
@@ -240,6 +244,12 @@ export async function createSandboxOrder(
       'Synthetic inquiry required.',
       404,
     )
+    requireValue(
+      !institutionalSchedulingPaused(lead),
+      'Institutional instructor capacity is pending. New institutional orders are not available.',
+      409,
+    )
+    requireCommercialOrderOffer(lead.offerSnapshot)
     const rows = await tx.select().from(records)
     requireValue(
       lead.contactPermission !== 'Do not contact' &&

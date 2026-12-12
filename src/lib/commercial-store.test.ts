@@ -412,3 +412,51 @@ it('does not equate payment or internal handoff with completed fulfillment', asy
     ),
   ).rejects.toMatchObject({ status: 409 })
 })
+
+it.each([
+  { service: 'institutional-training' },
+  { service: 'general', consultation: { type: 'training' } },
+  {
+    service: 'general',
+    offerSnapshot: { serviceId: 'institutional-training' },
+  },
+])(
+  'permits institutional qualification but rejects scheduling while capacity is pending: %j',
+  async (identity) => {
+    await captureCommercial(sample())
+    const lead = fixture.rows.commercialLeads[0]
+    Object.assign(lead, identity)
+    const id = String(lead.id)
+    for (const [index, stage] of [
+      'Qualified Lead',
+      'Contacted',
+      'Engaged',
+    ].entries()) {
+      await updateCommercial(
+        owner,
+        parseStage({
+          id,
+          revision: index + 1,
+          stage,
+          evidence: 'Synthetic manual qualification',
+        }),
+      )
+    }
+    const before = JSON.stringify(lead)
+    const events = fixture.rows.commercialEvents.length
+    await expect(
+      updateCommercial(
+        owner,
+        parseStage({
+          id,
+          revision: 4,
+          stage: 'Discovery Scheduled',
+          evidence: 'Client claims capacity approval',
+        }),
+      ),
+    ).rejects.toMatchObject({ status: 409 })
+    expect(JSON.stringify(lead)).toBe(before)
+    expect(fixture.rows.commercialEvents).toHaveLength(events)
+    expect(lead.stage).toBe('Engaged')
+  },
+)

@@ -50,6 +50,18 @@ export type CommercialLead = {
   createdAt: string
   updatedAt: string
 }
+// Owner decision: capacity pending. Keep institutional scheduling closed until
+// approved instructor/host capacity has an authoritative verification workflow.
+// Inquiry, review and requested rescheduling do not establish availability.
+export const institutionalSchedulingPaused = (lead: {
+  service: string
+  consultation?: Record<string, string>
+  offerSnapshot?: Record<string, unknown>
+}) =>
+  lead.service === 'institutional-training' ||
+  lead.consultation?.type === 'training' ||
+  lead.offerSnapshot?.serviceId === 'institutional-training'
+
 export const canReadCommercial = (member: {
   active: boolean
   role: string

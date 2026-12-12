@@ -3,7 +3,11 @@ import {
   CommercialReporting,
 } from './commercial-lifecycle'
 import { useCallback, useEffect, useState } from 'react'
-import { commercialStages, type CommercialLead } from '../lib/commercial'
+import {
+  commercialStages,
+  institutionalSchedulingPaused,
+  type CommercialLead,
+} from '../lib/commercial'
 import './commercial-workspace.css'
 
 async function request(path: string, body?: unknown) {
@@ -282,8 +286,19 @@ export function CommercialWorkspace() {
                 ))}
               </dd>
             </dl>
+            {institutionalSchedulingPaused(selected) && (
+              <p className="commercial-note">
+                Instructor capacity is pending. Institutional training remains a
+                manual request; no session or discovery appointment can be
+                scheduled or confirmed. Follow-up and requested rescheduling do
+                not establish availability.
+              </p>
+            )}
             {canWrite &&
               nextStage &&
+              (!institutionalSchedulingPaused(selected) ||
+                commercialStages.indexOf(nextStage) <
+                  commercialStages.indexOf('Discovery Scheduled')) &&
               selected.contactPermission !== 'Do not contact' && (
                 <form onSubmit={(event) => void advance(event)}>
                   <h3>Move to {nextStage}</h3>

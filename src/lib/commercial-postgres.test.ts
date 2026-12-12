@@ -266,7 +266,7 @@ async function seedApprovedProposal() {
       ),
       row('workorder', { proposalId }, randomUUID(), opportunityId),
     ])
-  // Explicit local fixture only: no approved 68-offer source registry is claimed.
+  // Explicit local fixture only: no original commercial offer approval is claimed.
   await local.db
     .update(schema.commercialLeads)
     .set({
@@ -1059,6 +1059,156 @@ describe.skipIf(!enabled)(
         ).status,
       ).toBe(400)
       expect(await leadRows()).toHaveLength(1)
+    })
+    it('keeps institutional scheduling gated in real SQL while manual requests remain available', async () => {
+      expect(
+        (
+          await submit(
+            sample({
+              kind: 'consultation',
+              service: 'institutional-training',
+              consultation: {
+                type: 'training',
+                timeZone: 'America/New_York',
+                preferredWindow: 'Synthetic planning preference only',
+              },
+            }),
+            'EPDG',
+          )
+        ).status,
+      ).toBe(200)
+      for (const stage of ['Qualified Lead', 'Contacted', 'Engaged'])
+        expect((await advance(stage)).status).toBe(200)
+      const [before] = await leadRows()
+      const events = await local.db.select().from(schema.commercialEvents)
+      const identities: {
+        service: string
+        consultation: Record<string, string>
+        offerSnapshot: Record<string, unknown>
+      }[] = [
+        {
+          service: 'institutional-training',
+          consultation: {},
+          offerSnapshot: {},
+        },
+        {
+          service: 'general',
+          consultation: { type: 'training', status: 'requested-not-booked' },
+          offerSnapshot: {},
+        },
+        {
+          service: 'general',
+          consultation: {},
+          offerSnapshot: { serviceId: 'institutional-training' },
+        },
+      ]
+      for (const values of identities) {
+        await local.db
+          .update(schema.commercialLeads)
+          .set(values)
+          .where(eq(schema.commercialLeads.id, before.id))
+        expect((await advance('Discovery Scheduled')).status).toBe(409)
+        const [after] = await leadRows()
+        expect(after.stage).toBe('Engaged')
+        expect(after.revision).toBe(before.revision)
+        expect(await local.db.select().from(schema.commercialEvents)).toEqual(
+          events,
+        )
+      }
+      await local.db
+        .update(schema.commercialLeads)
+        .set({
+          service: 'institutional-training',
+          consultation: { type: 'training', status: 'requested-not-booked' },
+        })
+        .where(eq(schema.commercialLeads.id, before.id))
+      for (const status of ['scheduled', 'confirmed']) {
+        expect(
+          (
+            await lifecycle('consultation-update', {
+              status,
+              evidence: 'Synthetic forbidden booking attempt',
+            })
+          ).status,
+        ).toBe(400)
+        expect((await leadRows())[0].revision).toBe(before.revision)
+      }
+      expect(
+        await local.db.select().from(schema.commercialLifecycleEvents),
+      ).toHaveLength(0)
+      expect(
+        (
+          await lifecycle('consultation-update', {
+            status: 'reschedule-requested',
+            evidence: 'Synthetic manual planning change',
+          })
+        ).status,
+      ).toBe(200)
+      const [after] = await leadRows()
+      expect(after.consultation.status).toBe('reschedule-requested')
+      expect(after.stage).toBe('Engaged')
+      const lifecycleEvents = await local.db
+        .select()
+        .from(schema.commercialLifecycleEvents)
+      expect(lifecycleEvents).toHaveLength(1)
+      expect(lifecycleEvents[0].payload.bookingConfirmed).toBe(false)
+      expect(
+        await local.db.select().from(schema.commercialOrders),
+      ).toHaveLength(0)
+      const refs = await seedApprovedProposal()
+      // Synthetic prior-stage fixture models a legacy Closed Won row. Capacity
+      // must still block a NEW order without rewriting the historical lead.
+      await local.db
+        .update(schema.commercialLeads)
+        .set({ stage: 'Closed Won' })
+        .where(eq(schema.commercialLeads.id, before.id))
+      const [priorOrderAttempt] = await leadRows()
+      const response = await api('sandbox/order', {
+        idempotencyKey: randomUUID(),
+        leadId: refs.leadId,
+        opportunityId: refs.opportunityId,
+        contractingEntityKey: 'synthetic',
+        allocations: [],
+      })
+      expect(response.status).toBe(409)
+      expect(await response.text()).toContain('capacity is pending')
+      expect((await leadRows())[0]).toEqual(priorOrderAttempt)
+      expect(
+        await local.db.select().from(schema.commercialOrders),
+      ).toHaveLength(0)
+      expect(
+        await local.db.select().from(schema.commercialLifecycleEvents),
+      ).toEqual(lifecycleEvents)
+    })
+    it('rejects new commercial orders for public registrations, free discovery and alias snapshots', async () => {
+      expect((await submit(sample())).status).toBe(200)
+      const refs = await seedApprovedProposal()
+      for (const snapshot of [
+        { existingPublicCatalog: true },
+        { revenueType: 'existing_registration' },
+        { revenueType: 'non_revenue' },
+        { revenueType: 'alias' },
+        { price: { kind: 'free', amountMinor: 0 } },
+      ]) {
+        await local.db
+          .update(schema.commercialLeads)
+          .set({ offerSnapshot: { syntheticFixture: true, ...snapshot } })
+          .where(eq(schema.commercialLeads.id, refs.leadId))
+        const response = await api('sandbox/order', {
+          idempotencyKey: randomUUID(),
+          leadId: refs.leadId,
+          opportunityId: refs.opportunityId,
+          contractingEntityKey: 'synthetic',
+          allocations: [],
+        })
+        expect(response.status).toBe(409)
+        expect(await response.text()).toContain(
+          'cannot create a commercial order',
+        )
+        expect(
+          await local.db.select().from(schema.commercialOrders),
+        ).toHaveLength(0)
+      }
     })
     it('tracks approved proposal and Closed Won independently of payment and deduplicates order requests', async () => {
       const refs = await closedWonOrder()

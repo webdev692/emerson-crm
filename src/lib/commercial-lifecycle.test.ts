@@ -10,7 +10,17 @@ import {
   parseSandboxEvent,
   reconcileCommercialLedger,
 } from '../../netlify/functions/lib/commercial-ledger.mts'
-import { resolveCommercialOffer } from '../../netlify/functions/lib/commercial-offers.mts'
+import { institutionalSchedulingPaused } from './commercial'
+import {
+  validateOfferRegistry,
+  projectOfferRegistry,
+  getInquiryOffer,
+  type CommercialOfferRegistry,
+} from '../../netlify/functions/lib/commercial-offer-registry.mjs'
+import {
+  resolveCommercialOffer,
+  requireCommercialOrderOffer,
+} from '../../netlify/functions/lib/commercial-offers.mts'
 const base = {
   idempotencyKey: '20000000-0000-4000-8000-000000000001',
   rateKey: 'a'.repeat(64),
@@ -158,4 +168,109 @@ it('keeps currencies separate instead of inventing exchange rates', () => {
     },
   ]
   expect(reconcileCommercialLedger(entries)).toHaveLength(2)
+})
+
+it('accepts synthetic P identifiers without publishing draft institutional offers', () => {
+  const registry: CommercialOfferRegistry = {
+    schemaVersion: 1,
+    registryVersion: 'synthetic-capacity-test',
+    offers: [
+      {
+        id: 'P-TEST-001',
+        ownerBrand: 'EPDG',
+        serviceId: 'institutional-training',
+        title: 'Synthetic institutional fixture',
+        summary: 'Fictional test only.',
+        scope: ['Synthetic scope'],
+        exclusions: ['No live delivery'],
+        turnaround: null,
+        price: {
+          currency: 'USD',
+          kind: 'quote',
+          amountMinor: null,
+          interval: null,
+          sourceText: 'Synthetic quote only',
+        },
+        status: 'draft',
+        publication: {
+          previewApproved: false,
+          publicApproved: false,
+          checkoutApproved: false,
+        },
+        contractingEntityKey: null,
+        bundleComponents: [],
+        source: {
+          fileName: 'synthetic-fixture.json',
+          sha256: 'a'.repeat(64),
+          recordId: 'P-TEST-001',
+        },
+        flagship: false,
+      },
+    ],
+  }
+  expect(validateOfferRegistry(registry)).toEqual({ valid: true, errors: [] })
+  expect(projectOfferRegistry(registry, { preview: true }).offers).toEqual([])
+  expect(getInquiryOffer(registry, 'P-TEST-001', { preview: true })).toBeNull()
+  expect(() =>
+    resolveCommercialOffer('P-TEST-001', 'institutional-training', true),
+  ).toThrow(/not available/)
+  registry.offers[0].status = 'inquiry-only'
+  registry.offers[0].publication.previewApproved = true
+  expect(getInquiryOffer(registry, 'P-TEST-001', { preview: true })?.id).toBe(
+    'P-TEST-001',
+  )
+  expect(getInquiryOffer(registry, 'P-TEST-001')).toBeNull()
+  registry.offers[0].revenueType = 'existing_registration'
+  registry.offers[0].existingPublicCatalog = true
+  expect(validateOfferRegistry(registry)).toEqual({ valid: true, errors: [] })
+  expect(getInquiryOffer(registry, 'P-TEST-001', { preview: true })).toBeNull()
+  expect(projectOfferRegistry(registry, { preview: true }).offers).toEqual([])
+})
+it('keeps institutional capacity pending independently of client booking claims', () => {
+  expect(
+    institutionalSchedulingPaused({ service: 'institutional-training' }),
+  ).toBe(true)
+  expect(
+    institutionalSchedulingPaused({
+      service: 'general',
+      consultation: { type: 'training' },
+    }),
+  ).toBe(true)
+  expect(
+    institutionalSchedulingPaused({
+      service: 'general',
+      offerSnapshot: { serviceId: 'institutional-training' },
+    }),
+  ).toBe(true)
+  expect(
+    institutionalSchedulingPaused({ service: 'educational-resources' }),
+  ).toBe(false)
+  for (const status of ['scheduled', 'confirmed', 'booked']) {
+    expect(() =>
+      parseCapture({
+        ...base,
+        service: 'institutional-training',
+        consultation: { ...base.consultation, type: 'training', status },
+      }),
+    ).toThrow()
+  }
+})
+it('keeps original registration routes and non-revenue resources outside commercial orders', () => {
+  for (const snapshot of [
+    { existingPublicCatalog: true },
+    { revenueType: 'existing_registration' },
+    { revenueType: 'non_revenue' },
+    { revenueType: 'alias' },
+    { price: { kind: 'free' } },
+  ])
+    expect(() => requireCommercialOrderOffer(snapshot)).toThrow(
+      /cannot create a commercial order/,
+    )
+  expect(() => requireCommercialOrderOffer({})).not.toThrow()
+  expect(() =>
+    requireCommercialOrderOffer({
+      revenueType: 'direct_service',
+      price: { kind: 'quote' },
+    }),
+  ).not.toThrow()
 })

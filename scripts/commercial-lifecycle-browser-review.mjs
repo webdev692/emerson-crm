@@ -12,7 +12,10 @@ import react from '@vitejs/plugin-react'
 import { resolve } from 'node:path'
 const require = createRequire(import.meta.url),
   root = process.cwd(),
-  out = resolve(root, 'node_modules/.cache/phase-ii-browser')
+  out = resolve(
+    process.env.CRM_BROWSER_EVIDENCE_ROOT ||
+      resolve(root, 'node_modules/.cache/phase-ii-browser'),
+  )
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const axe = readFileSync(
   require.resolve(process.env.AXE_MODULE || 'axe-core/axe.min.js'),
@@ -58,7 +61,7 @@ const lead = {
   email: 'reviewer@example.invalid',
   organization: 'Synthetic school',
   message: 'Request a synthetic training consultation.',
-  stage: 'New Prospect',
+  stage: 'Engaged',
   newsletterStatus: 'pending-confirmation',
   contactPermission: 'Service follow-up only',
   attribution: { utm_source: 'synthetic', utm_campaign: 'phase_ii' },
@@ -176,6 +179,16 @@ try {
     await page
       .getByText('Unavailable: approved policy required', { exact: true })
       .waitFor()
+    await page.getByText(/Instructor capacity is pending\./).waitFor()
+    assert.equal(
+      await page
+        .getByRole('button', {
+          name: 'Record Discovery Scheduled',
+          exact: true,
+        })
+        .count(),
+      0,
+    )
     await page.addScriptTag({ content: axe })
     const scan = await page.evaluate(async () => ({
       width: document.documentElement.scrollWidth,
@@ -187,7 +200,12 @@ try {
     }))
     assert.equal(scan.width <= width, true)
     assert.deepEqual(scan.violations, [])
-    observed.push({ name, width, ...scan })
+    observed.push({
+      name,
+      width,
+      institutionalSchedulingBlocked: true,
+      ...scan,
+    })
     await page.screenshot({ path: resolve(out, name + '.png'), fullPage: true })
   }
   await page

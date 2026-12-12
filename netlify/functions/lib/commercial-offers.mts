@@ -20,3 +20,23 @@ export function resolveCommercialOffer(
   )
   return { registryVersion: registry.registryVersion, ...offer }
 }
+
+// Existing public registrations and non-revenue resources retain their own
+// routes. Their snapshots cannot be repurposed as a new commercial order.
+export function requireCommercialOrderOffer(snapshot: Record<string, unknown>) {
+  const price = snapshot.price
+  requireValue(
+    snapshot.existingPublicCatalog !== true &&
+      !['existing_registration', 'non_revenue', 'alias'].includes(
+        String(snapshot.revenueType),
+      ) &&
+      !(
+        price &&
+        typeof price === 'object' &&
+        'kind' in price &&
+        price.kind === 'free'
+      ),
+    'Existing registrations and non-revenue resources cannot create a commercial order.',
+    409,
+  )
+}

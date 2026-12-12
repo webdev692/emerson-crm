@@ -17,6 +17,7 @@ import {
   canReadCommercial,
   canWriteCommercial,
   commercialStages,
+  institutionalSchedulingPaused,
 } from '../../../src/lib/commercial'
 import {
   requireValue,
@@ -261,6 +262,12 @@ export async function updateCommercial(
       (stage) => stage === lead.stage,
     )
     const nextIndex = commercialStages.indexOf(input.stage)
+    requireValue(
+      !institutionalSchedulingPaused(lead) ||
+        nextIndex < commercialStages.indexOf('Discovery Scheduled'),
+      'Institutional instructor capacity is pending. Keep this as a manual request; scheduling is not available.',
+      409,
+    )
     const progress = sandbox
       ? await sandboxProgress(tx, lead.id, input.opportunityId)
       : { paid: false, delivered: false, renewal: false }
