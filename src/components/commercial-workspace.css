@@ -15,11 +15,13 @@
   gap: 0.4rem;
   font-weight: 600;
 }
+.commercial-workspace input,
 .commercial-workspace select,
 .commercial-workspace textarea,
 .commercial-workspace button {
   font: inherit;
 }
+.commercial-workspace input,
 .commercial-workspace select,
 .commercial-workspace textarea {
   background: #fff;
@@ -27,6 +29,12 @@
   border-radius: 0.35rem;
   padding: 0.65rem;
   color: #202522;
+}
+.commercial-workspace input,
+.commercial-workspace select {
+  min-height: 44px;
+  min-width: 0;
+  max-width: 100%;
 }
 .commercial-workspace button {
   cursor: pointer;
@@ -38,6 +46,7 @@
   padding: 0.65rem 0.8rem;
 }
 .commercial-workspace button:focus-visible,
+.commercial-workspace input:focus-visible,
 .commercial-workspace select:focus-visible,
 .commercial-workspace textarea:focus-visible {
   outline: 3px solid #8c6f2b;

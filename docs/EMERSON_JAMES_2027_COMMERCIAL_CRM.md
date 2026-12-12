@@ -36,13 +36,13 @@ Stage body: id, revision, stage, evidence; opportunityId is required for proposa
 
 Set runtime values using approved Netlify Functions-scoped secret management, never frontend-prefixed variables or TOML values. This work did not set any value.
 
-| Name | Purpose |
-| --- | --- |
-| COMMERCIAL_MODE | Unset means disabled. `sandbox` is nonproduction/local only and accepts `.invalid` addresses. `live` additionally requires a published production deployment and separate approval flag. |
-| COMMERCIAL_INTAKE_TOKEN | 43–128 base64url characters; at least 32 random bytes. Shared only with the trusted server proxy. Set as secret in the correct context. |
-| CRM_PREVIEW_DATABASE_APPROVED | Exact `true` only after verifying a fresh synthetic database in that preview. Leave unset for UI-only previews. |
-| COMMERCIAL_LIVE_APPROVED | Exact `true` only after separate reviewed production activation; never set in this implementation run. |
-| NETLIFY_DB_URL / NETLIFY_DB_DRIVER | Existing provider-managed database adapter inputs. Do not copy production connection strings into previews or public logs. |
+| Name                               | Purpose                                                                                                                                                                                  |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| COMMERCIAL_MODE                    | Unset means disabled. `sandbox` is nonproduction/local only and accepts `.invalid` addresses. `live` additionally requires a published production deployment and separate approval flag. |
+| COMMERCIAL_INTAKE_TOKEN            | 43–128 base64url characters; at least 32 random bytes. Shared only with the trusted server proxy. Set as secret in the correct context.                                                  |
+| CRM_PREVIEW_DATABASE_APPROVED      | Exact `true` only after verifying a fresh synthetic database in that preview. Leave unset for UI-only previews.                                                                          |
+| COMMERCIAL_LIVE_APPROVED           | Exact `true` only after separate reviewed production activation; never set in this implementation run.                                                                                   |
+| NETLIFY_DB_URL / NETLIFY_DB_DRIVER | Existing provider-managed database adapter inputs. Do not copy production connection strings into previews or public logs.                                                               |
 
 Existing CRM_OWNER_ID and existing invite-only Identity membership continue to control staff access. Reading commercial records requires an active owner or explicit commercial grant. Changing stages requires owner, or active manager plus commercial grant. HR permission alone does not grant commercial access, and commercial permission does not grant HR access.
 
@@ -88,7 +88,7 @@ Compensation is to disable COMMERCIAL_MODE, remove the preview approval flag if 
 
 1. Review complete branch diff, this migration, privacy/content approvals, existing main-versus-production differences and test results. Record final commit SHA.
 2. Run `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build` using the existing supported Node range. Keep the lockfile unchanged.
-3. UI-only preview: leave COMMERCIAL_MODE and CRM_PREVIEW_DATABASE_APPROVED unset. Preserve Netlify nonproduction SSO. Upload locally built artifacts to a draft deploy, with no build/migration/provisioning step; inspect the deployment tool behavior first. Verify both `/api/crm` and `/api/commercial/pipeline` return the explicit disabled response before any database access. Do not use `--prod`.
+3. UI-only preview: explicitly override COMMERCIAL_MODE=off, CRM_PREVIEW_DATABASE_APPROVED=false and clear the database URL/intake token for that draft as described below. Preserve Netlify nonproduction SSO. Upload locally built artifacts to a draft deploy, with no build/migration/provisioning step; inspect the deployment tool behavior first. Verify both `/api/crm` and `/api/commercial/pipeline` return the explicit disabled response before any database access. Do not use `--prod`.
 4. Functional preview: independently provision/verify a fresh synthetic-only database, apply/verify the additive migration there, use invited test staff, then scope sandbox mode, token and preview database approval only to that preview. Use `.invalid` addresses and never real applicant/student data. Record actual remote end-to-end evidence and preview URLs.
 5. Obtain review of the concrete pinned preview and separately authorize production publication/migration/configuration. Do not merge or publish unreviewed changes. Payment/newsletter sending remains a separate gated delivery.
 6. After authorization, snapshot the production DB, apply the reviewed additive migration using provider controls, verify RLS/grants with the authorized server role, and deploy the exact reviewed commit to the existing CRM site. Scope live commercial flags/token only after privacy and intake approval. Confirm active owner/limited staff permissions and non-sensitive synthetic smoke requests. Keep previous production deploy and DB snapshot IDs in release evidence for diagnosis and separately reviewed recovery.
@@ -96,7 +96,7 @@ Compensation is to disable COMMERCIAL_MODE, remove the preview approval flag if 
 
 ## Verification and limitations
 
-Verification results are updated in the final check record below. Unit/API/persistence tests use mocked Identity and an in-memory database adapter. These verify contracts and branches, not actual PostgreSQL concurrency, hosted Identity behavior, RLS execution or production integration. No local PostgreSQL binaries were available in the inspected Codex work directories, so migration execution remains outstanding. No payment sandbox call was available. Browser viewport screenshots and hosted preview checks belong to the parent ecosystem report.
+Verification results are updated in the final check record below. Unit/API/persistence tests use mocked Identity and an in-memory database adapter. These verify contracts and branches, not actual PostgreSQL concurrency, hosted Identity behavior, RLS execution or production integration. No local PostgreSQL binaries were available in the inspected Codex work directories, so migration execution remains outstanding. No payment sandbox call was available. Local component browser checks are recorded below; full hosted Identity, site-shell and database checks remain separate requirements.
 
 There is no pagination beyond the newest 200 captures yet, and no revenue calculation. No email confirmation/unsubscribe provider, checkout adapter, payment webhook, refund reconciliation or digital fulfillment is active. Commercial newsletter pending status and unverified payment guards prevent overstating completion.
 
@@ -115,4 +115,42 @@ There is no pagination beyond the newest 200 captures yet, and no revenue calcul
 Modified existing files: db/schema.ts; netlify/functions/crm.mts; src/workspace.tsx; src/lib/crm-api.test.ts.
 
 Added files: netlify/functions/commercial.mts; netlify/functions/lib/commercial-protocol.mts; commercial-store.mts; commercial-milestone.mts; commercial-suppression.mts; preview-database-gate.mts; src/lib/commercial.ts; src/components/commercial-workspace.tsx; commercial-workspace.css; commercial-workspace.test.tsx; src/lib/commercial.test.ts; commercial-api.test.ts; commercial-store.test.ts; commercial-milestone.test.ts; commercial-migration.test.ts; preview-database-gate.test.ts; the generated migration.sql/snapshot.json pair; and this report. Paths in each grouped list retain their stated directory prefix.
+
 - Additional cross-repository local check: six actual frontend proxy output → CRM validator cases passed (TEE/TEA/EPDG × inquiry/newsletter, including Unicode and maximum field bounds). These used no network or database and are separate from the 278-test CRM suite.
+
+## UI-only draft deployment inspection — December 12, 2026
+
+Netlify CLI 27.13.0 was inspected from the existing local installation. This is a deployment procedure, not a claim that a draft was uploaded by this subtask.
+
+- `dist/commands/deploy/deploy.js`, `handleBuild`: `--no-build` returns before `runBuild`, so the database build plugin/provisioning step does not run. User Functions and the existing framework server wrapper are still bundled for upload.
+- `dist/commands/deploy/index.js`: `--draft` is supported and deliberately hidden from help (`hideHelp(true)`). It conflicts with both production flags. `--context` is explicitly incompatible with `--no-build`.
+- `dist/utils/deploy/deploy-site.js` and `process-files.js`: no-build can still upload previously generated `.netlify/internal/db/migrations`. This directory must be absent before UI-only upload. Source `netlify/database/migrations` is not automatically included by this path.
+- Both `.netlify/internal/db/migrations` and `dist/client/.netlify/internal/db/migrations` were absent. Both `.netlify/deploy-config` and `dist/client/.netlify/deploy-config` were absent. The only framework artifact under `.netlify` was `v1/functions/server.mjs`, importing the locally built SSR server.
+- Deploy-only `--env` overrides, including empty strings, are preserved by this CLI. They do not update site-level settings. Clearing the database URL provides a second fail-closed boundary alongside the unpublished-deployment guard.
+
+From the clean CRM worktree, after rebuilding the reviewed commit and rechecking those artifact paths, use the already installed CLI:
+
+```powershell
+node 'C:\Users\lhele\Documents\ChatGPT\The Emerson Empire Project\.tools\netlify\node_modules\netlify-cli\bin\run.js' deploy `
+  --no-build --draft `
+  --site c83673f3-4449-4ede-b336-33bb3d816de8 `
+  --dir dist/client --functions netlify/functions --skip-functions-cache `
+  --env 'COMMERCIAL_MODE=off' `
+  --env 'CRM_PREVIEW_DATABASE_APPROVED=false' `
+  --env 'NETLIFY_DB_URL=' `
+  --env 'COMMERCIAL_INTAKE_TOKEN=' `
+  --json --message 'Emerson-James CRM UI review REVIEWED_SHA'
+```
+
+Replace REVIEWED_SHA with the recorded clean commit. Do not add `--context`, `--prod`, `--prod-if-unlocked`, `--trigger` or `--upload-source-zip`. Do not invoke a remote build. Preserve the site's existing SSO and invite-only Identity settings.
+
+After upload, record the draft URL/deploy ID, verify the published production deployment is unchanged and inspect migration metadata for absence. With an authorized reviewer, verify both CRM APIs fail closed in the draft before database access; a platform SSO response is a protection boundary, not API functional evidence. The UI-only preview cannot demonstrate persisted leads, staff roles or production database behavior. Do not set the preview approval flag merely to make the UI work.
+
+## Local browser component check
+
+A temporary localhost-only Vite harness rendered the actual CommercialWorkspace component with synthetic `.invalid` records. All API calls were intercepted in the browser, external requests were blocked, and no Identity session or database was used. The harness used existing Playwright, Chrome and axe installations; no dependency was added. It is outside published artifacts and removed after verification.
+
+- Viewports 1366×900, 390×844 and 320×740: no horizontal overflow; zero automated axe violations in each rendered view. Manually inspected the mobile screenshot, including a 160-character unbroken organization name.
+- Controls: existing sales opportunity input and selects have 44px minimum height, inherited font and visible keyboard focus. Keyboard Tab reaches the evidence field with a 3px outline.
+- Mocked stage submission recorded the expected ID, revision, stage and evidence once. Company/stage filters, empty captures, unavailable counts and error state passed; zero page errors.
+- These are component checks with mocked responses, not hosted authentication, real form persistence or full CRM-shell accessibility certification. Screenshots and JSON evidence remain under the local ignored `node_modules/.cache/commercial-browser` directory.
