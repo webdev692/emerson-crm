@@ -566,3 +566,143 @@ export const commercialProductDownloadTokens = pgTable(
     ),
   ],
 ).enableRLS()
+
+// Batch G: external reconciliation, sponsor evidence and explicit finite licenses.
+export const commercialThirdPartyEntries = pgTable('crm_third_party_entries', {
+  id: uuid().defaultRandom().primaryKey(),
+  economicKey: text('economic_key').notNull().unique(),
+  semanticHash: text('semantic_hash').notNull(),
+  idempotencyKey: uuid('idempotency_key').notNull().unique(),
+  payloadHash: text('payload_hash').notNull(),
+  payload: jsonb().$type<Record<string, unknown>>().notNull(),
+  actorId: uuid('actor_id')
+    .notNull()
+    .references(() => members.id),
+  createdAt: timestamp('created_at', { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+}).enableRLS()
+export const commercialSponsorEvents = pgTable(
+  'crm_sponsor_fulfillment_events',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    taskId: uuid('task_id').notNull(),
+    leadId: uuid('lead_id')
+      .notNull()
+      .references(() => commercialLeads.id),
+    canonicalOfferId: text('canonical_offer_id').notNull(),
+    opportunityId: uuid('opportunity_id')
+      .notNull()
+      .references(() => records.id),
+    revision: integer().notNull(),
+    state: text().notNull(),
+    payload: jsonb().$type<Record<string, unknown>>().notNull(),
+    actorId: uuid('actor_id')
+      .notNull()
+      .references(() => members.id),
+    idempotencyKey: uuid('idempotency_key').notNull().unique(),
+    payloadHash: text('payload_hash').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    uniqueIndex('crm_sponsor_task_revision_unique').on(t.taskId, t.revision),
+  ],
+).enableRLS()
+export const commercialProductLicenseEvents = pgTable(
+  'crm_product_license_events',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    entitlementId: uuid('entitlement_id')
+      .notNull()
+      .references(() => commercialProductEntitlements.id),
+    versionId: uuid('version_id')
+      .notNull()
+      .references(() => commercialProductVersions.id),
+    previousLicenseId: uuid('previous_license_id').references(
+      (): AnyPgColumn => commercialProductLicenseEvents.id,
+    ),
+    decision: text().notNull(),
+    termsVersion: text('terms_version').notNull(),
+    evidence: text().notNull(),
+    validFrom: timestamp('valid_from', { withTimezone: true }),
+    validUntil: timestamp('valid_until', { withTimezone: true }),
+    actorId: uuid('actor_id')
+      .notNull()
+      .references(() => members.id),
+    idempotencyKey: uuid('idempotency_key').notNull().unique(),
+    payloadHash: text('payload_hash').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    check(
+      'crm_license_finite_approved_term',
+      sql`(${t.decision} = 'approved' AND ${t.validFrom} IS NOT NULL AND ${t.validUntil} IS NOT NULL AND ${t.validUntil} > ${t.validFrom}) OR (${t.decision} = 'revoked' AND ${t.validFrom} IS NULL AND ${t.validUntil} IS NULL)`,
+    ),
+  ],
+).enableRLS()
+export const commercialLicenseDownloadTokens = pgTable(
+  'crm_license_download_tokens',
+  {
+    hash: text().primaryKey(),
+    licenseEventId: uuid('license_event_id')
+      .notNull()
+      .unique()
+      .references(() => commercialProductLicenseEvents.id),
+    entitlementId: uuid('entitlement_id')
+      .notNull()
+      .references(() => commercialProductEntitlements.id),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    used: integer().notNull().default(0),
+    maximum: integer().notNull().default(3),
+  },
+  (t) => [
+    check(
+      'crm_license_download_bounds',
+      sql`${t.used} >= 0 AND ${t.used} <= ${t.maximum} AND ${t.maximum} BETWEEN 1 AND 3`,
+    ),
+  ],
+).enableRLS()
+export const commercialThirdPartyImports = pgTable('crm_third_party_imports', {
+  idempotencyKey: uuid('idempotency_key').primaryKey(),
+  payloadHash: text('payload_hash').notNull(),
+  entryId: uuid('entry_id')
+    .notNull()
+    .references(() => commercialThirdPartyEntries.id),
+  actorId: uuid('actor_id')
+    .notNull()
+    .references(() => members.id),
+  createdAt: timestamp('created_at', { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+}).enableRLS()
+
+// Batch H: separate synthetic classifications and outgoing movements; never new sales.
+export const commercialFinanceEvents = pgTable(
+  'crm_finance_events',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    subjectKey: text('subject_key').notNull(),
+    revision: integer().notNull(),
+    kind: text().notNull(),
+    idempotencyKey: uuid('idempotency_key').notNull().unique(),
+    payloadHash: text('payload_hash').notNull(),
+    payload: jsonb().$type<Record<string, unknown>>().notNull(),
+    actorId: uuid('actor_id')
+      .notNull()
+      .references(() => members.id),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    uniqueIndex('crm_finance_subject_revision_unique').on(
+      t.subjectKey,
+      t.revision,
+    ),
+    check('crm_finance_revision_nonnegative', sql`${t.revision} >= 0`),
+  ],
+).enableRLS()

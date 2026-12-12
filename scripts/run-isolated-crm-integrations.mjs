@@ -48,6 +48,7 @@ const env = {
   CRM_WEBSITE_INTAKE_POSTGRES_TEST: '1',
   CRM_COMMERCIAL_POSTGRES_TEST: '1',
   CRM_PRODUCTS_POSTGRES_TEST: '1',
+  CRM_SCALABLE_POSTGRES_TEST: '1',
   CRM_EDUCATION_LIVE_TEST: '0',
   CRM_EDUCATION_LIVE_RECEIVER_APPROVED: '0',
 }
@@ -69,6 +70,7 @@ const suites = [
   'website-intake-postgres',
   'commercial-postgres',
   'commercial-products-postgres',
+  'commercial-scalable-postgres',
 ].filter((name) => existsSync(join(root, `src/lib/${name}.test.ts`)))
 const requested = process.argv.slice(2)
 if (requested.some((name) => !suites.includes(name)))

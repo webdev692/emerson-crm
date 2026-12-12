@@ -326,6 +326,16 @@ describe('local-only Stripe test protocol adapter', () => {
     expect((await second.adapter.retrieveEvent(second.proof)).economicKey).toBe(
       receipt.economicKey,
     )
+    const asynchronous = fixture('checkout.session.async_payment_succeeded')
+    expect(
+      (await asynchronous.adapter.retrieveEvent(asynchronous.proof))
+        .economicKey,
+    ).toBe(receipt.economicKey)
+    asynchronous.values[`/v1/checkout/sessions/${sessionId}`].payment_status =
+      'unpaid'
+    await expect(
+      asynchronous.adapter.retrieveEvent(asynchronous.proof),
+    ).rejects.toThrow()
   })
   it('detects cumulative refunds even when an older paid event arrives afterward', async () => {
     for (const type of [

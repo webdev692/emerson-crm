@@ -10,6 +10,7 @@ import {
   commercialProductEvents as events,
   commercialProductEntitlements as entitlements,
   commercialProductDownloadTokens as tokens,
+  commercialLicenseDownloadTokens as licenseTokens,
 } from '../../../db/schema'
 import type { CommercialTx } from './commercial-newsletter.mts'
 import { cleanText, requireValue, uuid } from './commercial-protocol.mts'
@@ -37,6 +38,8 @@ import type {
   VerifiedProductPayment,
   ProductCheckoutOrder,
 } from './commercial-product-stripe.mts'
+
+import { requireLicenseAccess } from './commercial-license-policy.mts'
 
 type Version = typeof versions.$inferSelect
 const locked = async <T,>(run: (tx: CommercialTx) => Promise<T>) =>
@@ -83,7 +86,7 @@ function currentProductOffer(version: Version) {
   )
   return offer
 }
-async function availableVersion(
+export async function availableProductVersion(
   tx: CommercialTx,
   id: string,
   storage: ProductStorage,
@@ -125,7 +128,7 @@ async function privateBytes(version: Version, storage: ProductStorage) {
     mimeType: version.metadata.mimeType,
   }
 }
-async function orderRevoked(tx: CommercialTx, id: string) {
+export async function productOrderRevoked(tx: CommercialTx, id: string) {
   const rows = await tx.select().from(events).where(eq(events.orderId, id))
   return rows.some((row) => row.kind === 'refund' || row.kind === 'cancel')
 }
@@ -229,7 +232,8 @@ export async function releaseProductVersion(
   requireValue(
     uuid(input.versionId) &&
       uuid(input.idempotencyKey) &&
-      ['approved', 'revoked'].includes(String(input.decision)),
+      typeof input.decision === 'string' &&
+      ['approved', 'revoked'].includes(input.decision),
     'Valid release decision required.',
   )
   const value = {
@@ -337,7 +341,7 @@ export async function createProductCheckout(
         ),
       )
     requireValue(version, 'Product version unavailable.', 404)
-    const { offer } = await availableVersion(tx, version.id, storage)
+    const { offer } = await availableProductVersion(tx, version.id, storage)
     requireValue(
       offer.price.kind === 'fixed' &&
         Number.isSafeInteger(offer.price.amountMinor) &&
@@ -398,8 +402,12 @@ export async function createProductCheckout(
   )
   await locked(async (tx) => {
     await productOwner(tx, actorId)
-    await availableVersion(tx, version.id, storage)
-    requireValue(!(await orderRevoked(tx, order.id)), 'Order was revoked.', 403)
+    await availableProductVersion(tx, version.id, storage)
+    requireValue(
+      !(await productOrderRevoked(tx, order.id)),
+      'Order was revoked.',
+      403,
+    )
     const [existing] = await tx
       .select()
       .from(sessions)
@@ -514,23 +522,21 @@ export async function recordVerifiedProductPayment(
         409,
       )
       if (!prior)
-        await tx
-          .insert(events)
-          .values({
-            orderId: order.id,
-            versionId: version.id,
-            providerEventId: receipt.eventId,
-            payloadHash: receipt.rawHash,
-            kind: 'duplicate-event',
-            details: { of: receipt.economicKey, semanticHash },
-          })
+        await tx.insert(events).values({
+          orderId: order.id,
+          versionId: version.id,
+          providerEventId: receipt.eventId,
+          payloadHash: receipt.rawHash,
+          kind: 'duplicate-event',
+          details: { of: receipt.economicKey, semanticHash },
+        })
       return { ok: true, duplicate: true }
     }
-    const revoked = await orderRevoked(tx, order.id)
+    const revoked = await productOrderRevoked(tx, order.id)
     let withholdingReason = revoked ? 'refund-or-cancellation' : ''
     if (receipt.kind === 'paid' && !revoked) {
       try {
-        await availableVersion(tx, version.id, storage)
+        await availableProductVersion(tx, version.id, storage)
       } catch (error) {
         if (
           error &&
@@ -543,27 +549,25 @@ export async function recordVerifiedProductPayment(
       }
     }
     const fulfilled = receipt.kind === 'paid' && !withholdingReason
-    await tx
-      .insert(events)
-      .values({
-        orderId: order.id,
-        versionId: version.id,
-        providerEventId: prior ? null : receipt.eventId,
-        economicKey: receipt.economicKey,
-        payloadHash: receipt.rawHash,
-        kind: receipt.kind,
-        amountMinor: receipt.amountMinor,
-        details: {
-          semanticHash,
-          paymentIntentId: receipt.paymentIntentId,
-          currency: receipt.currency,
-          grossPaidMinor: receipt.grossPaidMinor,
-          mode: 'stripe-test',
-          withholdingReason,
-          ...(prior ? { sourceProviderEventId: receipt.eventId } : {}),
-          fulfilled,
-        },
-      })
+    await tx.insert(events).values({
+      orderId: order.id,
+      versionId: version.id,
+      providerEventId: prior ? null : receipt.eventId,
+      economicKey: receipt.economicKey,
+      payloadHash: receipt.rawHash,
+      kind: receipt.kind,
+      amountMinor: receipt.amountMinor,
+      details: {
+        semanticHash,
+        paymentIntentId: receipt.paymentIntentId,
+        currency: receipt.currency,
+        grossPaidMinor: receipt.grossPaidMinor,
+        mode: 'stripe-test',
+        withholdingReason,
+        ...(prior ? { sourceProviderEventId: receipt.eventId } : {}),
+        fulfilled,
+      },
+    })
     if (fulfilled)
       await tx
         .insert(entitlements)
@@ -577,10 +581,13 @@ export async function recordVerifiedProductPayment(
     return { ok: true, fulfilled }
   })
 }
-async function usableEntitlement(
+export async function usableProductEntitlement(
   tx: CommercialTx,
   entitlement: typeof entitlements.$inferSelect,
   storage: ProductStorage,
+  now = Date.now(),
+  licenseId?: string,
+  approvingNewTerms = false,
 ) {
   const [order] = await tx
     .select()
@@ -592,7 +599,7 @@ async function usableEntitlement(
       order.customerHash === entitlement.customerHash &&
       order.versionId === entitlement.versionId &&
       entitlement.scope === 'parent-package-only' &&
-      !(await orderRevoked(tx, order.id)),
+      !(await productOrderRevoked(tx, order.id)),
     'Download entitlement is revoked or invalid.',
     403,
   )
@@ -607,7 +614,23 @@ async function usableEntitlement(
     'Server-confirmed payment required.',
     409,
   )
-  return availableVersion(tx, entitlement.versionId, storage)
+  const available = await availableProductVersion(
+    tx,
+    entitlement.versionId,
+    storage,
+  )
+  const licenseRequired =
+    order.offerSnapshot.revenueType === 'license' ||
+    available.offer.revenueType === 'license'
+  if (licenseRequired && !approvingNewTerms)
+    await requireLicenseAccess(
+      tx,
+      entitlement.id,
+      entitlement.versionId,
+      now,
+      licenseId,
+    )
+  return { ...available, licenseRequired }
 }
 export async function claimProductDownloads(
   input: unknown,
@@ -619,6 +642,43 @@ export async function claimProductDownloads(
   requireProductToken(input.token)
   const claim = input.token
   return locked(async (tx) => {
+    const [licenseToken] = await tx
+      .select()
+      .from(licenseTokens)
+      .where(eq(licenseTokens.hash, productHash(claim)))
+    if (licenseToken) {
+      requireValue(
+        licenseToken.expiresAt.getTime() > now &&
+          licenseToken.used < licenseToken.maximum,
+        'License capability expired or exhausted.',
+        403,
+      )
+      const [grant] = await tx
+        .select()
+        .from(entitlements)
+        .where(eq(entitlements.id, licenseToken.entitlementId))
+      requireValue(grant, 'License entitlement unavailable.', 403)
+      const { version } = await usableProductEntitlement(
+        tx,
+        grant,
+        storage,
+        now,
+        licenseToken.licenseEventId,
+      )
+      return {
+        ok: true,
+        status: 'ready',
+        downloads: [
+          {
+            productId: version.productId,
+            version: version.version,
+            title: version.title,
+            token: claim,
+            expiresAt: licenseToken.expiresAt.toISOString(),
+          },
+        ],
+      }
+    }
     const [order] = await tx
       .select()
       .from(orders)
@@ -629,7 +689,7 @@ export async function claimProductDownloads(
       403,
     )
     requireValue(
-      !(await orderRevoked(tx, order.id)),
+      !(await productOrderRevoked(tx, order.id)),
       'Order entitlement was revoked.',
       403,
     )
@@ -644,7 +704,17 @@ export async function claimProductDownloads(
     )
     const downloads = []
     for (const grant of grants) {
-      const { version } = await usableEntitlement(tx, grant, storage)
+      const { version, licenseRequired } = await usableProductEntitlement(
+        tx,
+        grant,
+        storage,
+        now,
+      )
+      requireValue(
+        !licenseRequired,
+        'Owner-issued exact-term license capability required.',
+        403,
+      )
       const token = productCapability(
         secret,
         'download:' + claim + ':' + grant.id,
@@ -695,10 +765,18 @@ export async function redeemProductDownload(
     'Valid product/version required.',
   )
   return locked(async (tx) => {
-    const [token] = await tx
+    const hash = productHash(input.token as string)
+    const [regularToken] = await tx
       .select()
       .from(tokens)
-      .where(eq(tokens.hash, productHash(input.token as string)))
+      .where(eq(tokens.hash, hash))
+    const [licenseToken] = regularToken
+      ? []
+      : await tx
+          .select()
+          .from(licenseTokens)
+          .where(eq(licenseTokens.hash, hash))
+    const token = regularToken || licenseToken
     requireValue(
       token && token.expiresAt.getTime() > now && token.used < token.maximum,
       'Download capability is invalid, expired or exhausted.',
@@ -709,7 +787,18 @@ export async function redeemProductDownload(
       .from(entitlements)
       .where(eq(entitlements.id, token.entitlementId))
     requireValue(grant, 'Download capability is invalid.', 403)
-    const { version } = await usableEntitlement(tx, grant, storage)
+    const { version, licenseRequired } = await usableProductEntitlement(
+      tx,
+      grant,
+      storage,
+      now,
+      licenseToken?.licenseEventId,
+    )
+    requireValue(
+      !licenseRequired || !!licenseToken,
+      'Exact-term license capability required.',
+      403,
+    )
     requireValue(
       version.productId === input.productId &&
         version.version === input.version,
@@ -717,10 +806,16 @@ export async function redeemProductDownload(
       403,
     )
     const file = await privateBytes(version, storage)
-    await tx
-      .update(tokens)
-      .set({ used: token.used + 1 })
-      .where(eq(tokens.hash, token.hash))
+    if (licenseToken)
+      await tx
+        .update(licenseTokens)
+        .set({ used: token.used + 1 })
+        .where(eq(licenseTokens.hash, token.hash))
+    else
+      await tx
+        .update(tokens)
+        .set({ used: token.used + 1 })
+        .where(eq(tokens.hash, token.hash))
     await tx.insert(events).values({
       orderId: grant.orderId,
       versionId: version.id,
@@ -750,9 +845,11 @@ export async function freeProductDownload(
         ),
       )
     requireValue(version, 'Approved free resource unavailable.', 404)
-    const { offer } = await availableVersion(tx, version.id, storage)
+    const { offer } = await availableProductVersion(tx, version.id, storage)
     requireValue(
-      offer.price.kind === 'free' && offer.price.amountMinor === 0,
+      offer.price.kind === 'free' &&
+        offer.price.amountMinor === 0 &&
+        offer.revenueType !== 'license',
       'This resource requires a paid entitlement.',
       403,
     )

@@ -92,7 +92,8 @@ export function parseProductMetadata(value: unknown): ProductAssetMetadata {
     'Verified source and asset hashes required.',
   )
   requireValue(
-    ['owner_review_draft', 'approved'].includes(String(value.sourceStatus)) &&
+    typeof value.sourceStatus === 'string' &&
+      ['owner_review_draft', 'approved'].includes(value.sourceStatus) &&
       typeof value.publicApproved === 'boolean' &&
       typeof value.downloadApproved === 'boolean' &&
       typeof value.internalOnly === 'boolean' &&

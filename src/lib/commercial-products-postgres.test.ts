@@ -1087,7 +1087,7 @@ describe.skipIf(!enabled)(
       const rls = await local.pool.query<{ relrowsecurity: boolean }>(
         "SELECT relrowsecurity FROM pg_class WHERE relname LIKE 'crm_product_%' AND relkind='r'",
       )
-      expect(rls.rows).toHaveLength(7)
+      expect(rls.rows).toHaveLength(8) // Includes the additive Batch G license event table.
       expect(rls.rows.every((row) => row.relrowsecurity)).toBe(true)
     })
   },
