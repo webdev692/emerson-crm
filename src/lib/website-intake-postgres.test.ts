@@ -91,7 +91,7 @@ const capture = async (payload = sample()) =>
 const counts = async () =>
   (
     await local.pool.query<{ kind: string; count: number }>(
-      'select kind,count(*)::int as count from crm_records group by kind',
+      'select kind,count(*)::int as count from crm_records group by kind order by kind',
     )
   ).rows
 describe.skipIf(!enabled)(
@@ -159,6 +159,8 @@ describe.skipIf(!enabled)(
       })
       platform.user = { id: ownerId }
       platform.env = {
+        // Explicit test-only approval after fresh SQL isolation verification.
+        CRM_PREVIEW_DATABASE_APPROVED: 'true',
         CRM_WEBSITE_INTAKE_MODE: 'synthetic-preview',
         CRM_WEBSITE_INTAKE_PREVIEW_ORIGIN: origin,
         CRM_WEBSITE_INTAKE_HMAC_KEY: key,
@@ -208,8 +210,18 @@ describe.skipIf(!enabled)(
       })
       const first = await crm(new Request(origin + '/api/crm'), deployment)
       const loaded = await first.json()
-      expect(loaded.records).toHaveLength(1)
-      expect(loaded.records[0]).toMatchObject({
+      expect(loaded.records).toHaveLength(2)
+      const intakeRow = loaded.records.find(
+        (row: { kind: string }) => row.kind === 'intake',
+      )
+      expect(
+        loaded.records.find((row: { kind: string }) => row.kind === 'import'),
+      ).toMatchObject({
+        kind: 'import',
+        ownerId,
+        data: { sourceName: SOURCE, counts: { total: 1 } },
+      })
+      expect(intakeRow).toMatchObject({
         kind: 'intake',
         ownerId,
         data: {
@@ -224,10 +236,14 @@ describe.skipIf(!enabled)(
       ).toBe(401)
       platform.user = { id: ownerId }
       expect(
-        (await (await crm(new Request(origin + '/api/crm'), deployment)).json())
-          .records[0].id,
-      ).toBe(loaded.records[0].id)
-      expect(await counts()).toEqual([{ kind: 'intake', count: 1 }])
+        (
+          await (await crm(new Request(origin + '/api/crm'), deployment)).json()
+        ).records.find((row: { kind: string }) => row.kind === 'intake').id,
+      ).toBe(intakeRow.id)
+      expect(await counts()).toEqual([
+        { kind: 'import', count: 1 },
+        { kind: 'intake', count: 1 },
+      ])
       expect(
         await pullWebsiteIntake(local.db, await owner(), key, transport),
       ).toEqual({ queued: 0, acknowledged: 0, synthetic: true })
@@ -251,7 +267,10 @@ describe.skipIf(!enabled)(
       expect(
         await pullWebsiteIntake(local.db, await owner(), key, transport),
       ).toEqual({ queued: 1, acknowledged: 1, synthetic: true })
-      expect(await counts()).toEqual([{ kind: 'intake', count: 1 }])
+      expect(await counts()).toEqual([
+        { kind: 'import', count: 1 },
+        { kind: 'intake', count: 1 },
+      ])
     })
     it('rejects revoked, changed-email, viewer and contributor authority before fetching', async () => {
       const snapshot = await owner()
@@ -303,7 +322,10 @@ describe.skipIf(!enabled)(
       await capture()
       const actor = await owner()
       await pullWebsiteIntake(local.db, actor, key, transport)
-      const [row] = await local.db.select().from(schema.records)
+      const [row] = await local.db
+        .select()
+        .from(schema.records)
+        .where(eq(schema.records.kind, 'intake'))
       await expect(
         handleFoundation(local.db, actor, {
           action: 'intake-review',
@@ -320,7 +342,10 @@ describe.skipIf(!enabled)(
         decision: 'exclude',
         reason: 'PILOT TEST reviewed and excluded',
       })
-      const [reviewed] = await local.db.select().from(schema.records)
+      const [reviewed] = await local.db
+        .select()
+        .from(schema.records)
+        .where(eq(schema.records.kind, 'intake'))
       expect(reviewed.data).toMatchObject({
         status: 'excluded',
         reviewedBy: ownerId,
@@ -330,7 +355,10 @@ describe.skipIf(!enabled)(
           (a) => a.actorId === ownerId,
         ),
       ).toBe(true)
-      expect(await counts()).toEqual([{ kind: 'intake', count: 1 }])
+      expect(await counts()).toEqual([
+        { kind: 'import', count: 1 },
+        { kind: 'intake', count: 1 },
+      ])
     })
     it('rejects replayed nonce and incorrect acknowledgments without draining the outbox', async () => {
       await capture()

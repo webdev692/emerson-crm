@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import * as schema from '../../db/schema'
 import { rehearsalMigrationPlan } from './rehearsal-migrations'
+import { postgresBin, postgresEvidenceRoot } from './local-postgres-config'
 
 export interface LocalPgPool {
   query<Row = Record<string, unknown>>(
@@ -31,8 +32,6 @@ interface PgModule {
 }
 const require = createRequire(import.meta.url)
 const run = promisify(execFile)
-const workspace = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
-const postgresBin = join(workspace, '.tools/postgresql-17.11/pgsql/bin')
 
 async function controlPostgres(args: string[]) {
   await new Promise<void>((resolveControl, reject) => {
@@ -78,8 +77,7 @@ export async function createLocalPostgres(label = 'education') {
     throw new Error('Bundled local PostgreSQL harness requires Windows')
   if (!/^[a-z-]+$/.test(label)) throw new Error('Invalid local fixture label')
   const evidence = join(
-    workspace,
-    'build-evidence/emerson-crm-education/2026-10-24',
+    postgresEvidenceRoot,
     `${label}-postgres-${randomUUID()}`,
   )
   const cluster = join(evidence, 'data')

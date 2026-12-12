@@ -22,7 +22,7 @@ export function plainObject(
     'A JSON object is required.',
   )
 }
-function text(value: unknown, max: number, required = false) {
+export function cleanText(value: unknown, max: number, required = false) {
   if (value === undefined && !required) return ''
   requireValue(typeof value === 'string', 'Text fields must be strings.')
   const normalized = value.normalize('NFC').trim()
@@ -78,6 +78,9 @@ export function normalizeAttribution(value: unknown) {
     'utm_campaign',
     'utm_content',
     'utm_term',
+    'utm_id',
+    'placement_id',
+    'content_id',
     'landing_path',
   ]
   requireValue(
@@ -87,7 +90,7 @@ export function normalizeAttribution(value: unknown) {
   const clean: Record<string, string> = {}
   for (const key of allowed) {
     if (value[key] === undefined || value[key] === '') continue
-    const item = text(value[key], key === 'landing_path' ? 160 : 80)
+    const item = cleanText(value[key], key === 'landing_path' ? 160 : 80)
     requireValue(
       key === 'landing_path'
         ? /^\/[a-zA-Z0-9/_-]*$/.test(item)
@@ -114,6 +117,9 @@ export function parseCapture(value: unknown) {
     'contactConsent',
     'privacyVersion',
     'attribution',
+    'offerId',
+    'consultation',
+    'preferences',
   ]
   requireValue(
     Object.keys(value).every((key) => keys.includes(key)),
@@ -128,7 +134,9 @@ export function parseCapture(value: unknown) {
     'Invalid request origin proof.',
   )
   requireValue(
-    value.kind === 'inquiry' || value.kind === 'newsletter',
+    value.kind === 'inquiry' ||
+      value.kind === 'newsletter' ||
+      value.kind === 'consultation',
     'Invalid inquiry type.',
   )
   requireValue(
@@ -142,7 +150,7 @@ export function parseCapture(value: unknown) {
   requireValue(
     typeof value.newsletterConsent === 'boolean' &&
       typeof value.contactConsent === 'boolean' &&
-      (value.kind === 'inquiry'
+      (value.kind !== 'newsletter'
         ? value.contactConsent === true
         : value.contactConsent === false) &&
       value.privacyVersion === PRIVACY_VERSION,
@@ -153,7 +161,7 @@ export function parseCapture(value: unknown) {
       (value.newsletterConsent === true && value.service === 'general'),
     'Newsletter consent is required.',
   )
-  const email = text(value.email, 254, true).toLowerCase()
+  const email = cleanText(value.email, 254, true).toLowerCase()
   requireValue(
     /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email),
     'A valid email address is required.',
@@ -163,17 +171,23 @@ export function parseCapture(value: unknown) {
     kind: value.kind,
     brand: value.brand as 'TEE' | 'TEA' | 'EPDG',
     service: value.service as (typeof commercialServices)[number],
-    name: text(value.name, 100, value.kind === 'inquiry'),
+    name: cleanText(value.name, 100, value.kind !== 'newsletter'),
     email,
-    organization: text(value.organization, 160),
-    message: text(value.message, 2000, value.kind === 'inquiry'),
+    organization: cleanText(value.organization, 160),
+    message: cleanText(value.message, 2000, value.kind !== 'newsletter'),
     newsletterConsent: value.newsletterConsent,
     contactConsent: value.contactConsent,
     privacyVersion: PRIVACY_VERSION,
     attribution: normalizeAttribution(value.attribution),
+    offerId: cleanText(value.offerId, 80),
+    consultation: parseConsultation(
+      value.consultation,
+      value.kind === 'consultation',
+    ),
+    preferences: parsePreferences(value.preferences, value.brand as string),
   }
   requireValue(
-    payload.kind !== 'inquiry' || payload.message.length >= 20,
+    payload.kind === 'newsletter' || payload.message.length >= 20,
     'Please describe your inquiry in at least 20 characters.',
   )
   return {
@@ -207,11 +221,11 @@ export function parseStage(value: unknown) {
     id: value.id,
     revision: value.revision as number,
     stage: value.stage as CommercialStage,
-    evidence: text(value.evidence, 1000, true),
+    evidence: cleanText(value.evidence, 1000, true),
     opportunityId:
       value.opportunityId === undefined
         ? undefined
-        : text(value.opportunityId, 36, true),
+        : cleanText(value.opportunityId, 36, true),
   }
 }
 export async function readJson(req: Request) {
@@ -261,4 +275,70 @@ export function modeAvailable(
     deployment.published === true &&
     env('COMMERCIAL_LIVE_APPROVED') === 'true'
   )
+}
+
+export function parsePreferences(value: unknown, defaultBrand = 'TEE') {
+  if (value === undefined)
+    return { brands: [defaultBrand], topics: ['general'] }
+  plainObject(value)
+  requireValue(
+    Object.keys(value).every((k) => ['brands', 'topics'].includes(k)),
+    'Unexpected newsletter preference.',
+  )
+  requireValue(
+    Array.isArray(value.brands) &&
+      value.brands.length > 0 &&
+      value.brands.length <= 5 &&
+      value.brands.every((x) =>
+        ['helena', 'darin', 'TEE', 'TEA', 'EPDG'].includes(String(x)),
+      ),
+    'Select valid brand preferences.',
+  )
+  requireValue(
+    Array.isArray(value.topics) &&
+      value.topics.length > 0 &&
+      value.topics.length <= 8 &&
+      value.topics.every((x) =>
+        commercialServices.includes(x as (typeof commercialServices)[number]),
+      ),
+    'Select valid topic preferences.',
+  )
+  return {
+    brands: [...new Set(value.brands as string[])].sort(),
+    topics: [...new Set(value.topics as string[])].sort(),
+  }
+}
+export function parseConsultation(value: unknown, required: boolean) {
+  if (!required) {
+    requireValue(
+      value === undefined,
+      'Consultation details belong to consultation requests only.',
+    )
+    return {} as Record<string, string>
+  }
+  plainObject(value)
+  requireValue(
+    Object.keys(value).every((k) =>
+      ['type', 'timeZone', 'preferredWindow'].includes(k),
+    ),
+    'Unexpected consultation field.',
+  )
+  requireValue(
+    ['helena', 'darin', 'partnership', 'training', 'general'].includes(
+      String(value.type),
+    ),
+    'Unknown consultation type.',
+  )
+  const timeZone = cleanText(value.timeZone, 80, true)
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone }).format(new Date())
+  } catch {
+    requireValue(false, 'A valid IANA time zone is required.')
+  }
+  return {
+    type: String(value.type),
+    timeZone,
+    preferredWindow: cleanText(value.preferredWindow, 300, true),
+    status: 'requested-not-booked',
+  }
 }

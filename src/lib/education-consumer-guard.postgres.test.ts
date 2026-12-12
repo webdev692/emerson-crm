@@ -5,10 +5,10 @@ import { randomUUID } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { createLocalPostgres } from '../test/local-postgres'
 import type { LocalPgPool } from '../test/local-postgres'
+import { epdgMigrationRoot } from '../test/local-postgres-config'
 import {
   FIXTURE_IDS,
   SYNTHETIC_HANDOFF,
@@ -97,12 +97,7 @@ beforeAll(async () => {
   }
   operator = new pg.Pool({ ...options, user: 'epdg_synthetic_operator' })
   app = new pg.Pool({ ...options, user: 'epdg_synthetic_app' })
-  const migrationRoot = fileURLToPath(
-    new URL(
-      '../../../exchange/THE-EMERSON-EMPIRE_Backend/epdg-backend-core/learning-migrations/',
-      import.meta.url,
-    ),
-  )
+  const migrationRoot = epdgMigrationRoot
   originalSql = await readFile(
     resolve(migrationRoot, '007-synthetic-crm-handoff.sql'),
     'utf8',

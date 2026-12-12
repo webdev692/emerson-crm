@@ -24,7 +24,7 @@ export const commercialServices = [
 ] as const
 export type CommercialLead = {
   id: string
-  kind: 'inquiry' | 'newsletter'
+  kind: 'inquiry' | 'newsletter' | 'consultation'
   brand: 'TEE' | 'TEA' | 'EPDG'
   service: string
   name: string
@@ -32,9 +32,19 @@ export type CommercialLead = {
   organization: string
   message: string
   stage: CommercialStage
-  newsletterStatus: 'not-requested' | 'pending-confirmation' | 'suppressed'
+  newsletterStatus:
+    | 'not-requested'
+    | 'pending-confirmation'
+    | 'suppressed'
+    | 'confirmed'
+    | 'unsubscribed'
   contactPermission:
     'Service follow-up only' | 'Newsletter confirmation only' | 'Do not contact'
+  offerId?: string
+  offerSnapshot?: Record<string, unknown>
+  consultation?: Record<string, string>
+  assignedOwnerId?: string | null
+  opportunityId?: string | null
   attribution: Record<string, string>
   revision: number
   createdAt: string

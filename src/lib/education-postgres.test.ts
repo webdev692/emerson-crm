@@ -723,6 +723,27 @@ describe.skipIf(!enabled)(
           },
         ],
       }
+      // Restricted source previews now require exact field provenance. Keep the
+      // source-change assertions meaningful by supplying a valid fictional map.
+      const observedRows = observation.rows.map((row, index) => ({
+        ...row,
+        hrFieldProvenance: Object.fromEntries(
+          Object.entries(row)
+            .filter(([field]) => ['name', 'email', 'cohort'].includes(field))
+            .map(([field, value]) => [
+              field,
+              {
+                sourceId: row.sourceId,
+                sourceUrl: 'https://forms.invalid/synthetic-education-source',
+                sourceTab: 'Synthetic fixture',
+                sourceRow: String(index + 1),
+                sourceFieldOrBasis: `Synthetic ${field} fixture value`,
+                sourceValueApplied: value,
+              },
+            ]),
+        ),
+      }))
+      observation.rows = observedRows
       const response = await call(observation)
       expect(response.status).toBe(409)
       const [retained] = await localDatabase()

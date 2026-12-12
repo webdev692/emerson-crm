@@ -53,10 +53,13 @@ export default async function commercial(req: Request, context?: Context) {
           payload.email.endsWith('.invalid'),
           'Sandbox accepts synthetic .invalid addresses only.',
         )
-      return Response.json(await captureCommercial(payload), {
-        status: 202,
-        headers,
-      })
+      return Response.json(
+        await captureCommercial(payload, env('COMMERCIAL_MODE') === 'sandbox'),
+        {
+          status: 202,
+          headers,
+        },
+      )
     }
     const user = await getUser()
     requireValue(user, 'Sign in to access Emerson CRM.', 401)
@@ -77,7 +80,11 @@ export default async function commercial(req: Request, context?: Context) {
       403,
     )
     return Response.json(
-      await updateCommercial(member, parseStage(await readJson(req))),
+      await updateCommercial(
+        member,
+        parseStage(await readJson(req)),
+        env('COMMERCIAL_MODE') === 'sandbox',
+      ),
       { headers },
     )
   } catch (error) {

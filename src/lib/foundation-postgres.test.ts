@@ -25,6 +25,10 @@ import * as schema from '../../db/schema'
 import type { RecordData, RecordEnvelope } from './crm-types'
 import { calendarDefault } from './rules'
 import { rehearsalMigrationPlan } from '../test/rehearsal-migrations'
+import {
+  postgresBin,
+  postgresEvidenceRoot,
+} from '../test/local-postgres-config'
 
 type FixtureRecord = typeof schema.records.$inferSelect
 interface PgPool {
@@ -187,12 +191,7 @@ import handler from '../../netlify/functions/crm.mts'
 const enabled = process.env.CRM_FOUNDATION_POSTGRES_TEST === '1'
 const require = createRequire(import.meta.url)
 const run = promisify(execFile)
-const workspace = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
-const postgresBin = join(workspace, '.tools/postgresql-17.11/pgsql/bin')
-const evidenceRoot = join(
-  workspace,
-  'build-evidence/emerson-crm-foundation/2026-10-24',
-)
+const evidenceRoot = join(postgresEvidenceRoot, 'foundation')
 const owner = '10000000-0000-4000-8000-000000000001'
 const manager = '10000000-0000-4000-8000-000000000002'
 const contributor = '10000000-0000-4000-8000-000000000003'

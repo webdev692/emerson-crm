@@ -330,6 +330,8 @@ describe.skipIf(!enabled)(
         })
       await observation()
       context.environment = {
+        // The injected database was verified as a fresh loopback-only cluster.
+        CRM_PREVIEW_DATABASE_APPROVED: 'true',
         CRM_HOSTED_EDUCATION_ENABLED: '1',
         CRM_EDUCATION_ENVIRONMENT: 'synthetic-hosted',
       }
@@ -346,6 +348,9 @@ describe.skipIf(!enabled)(
         action: 'education-status',
         applicationId: ids.application,
       }
+      delete context.environment.CRM_PREVIEW_DATABASE_APPROVED
+      expect((await call(body)).status).toBe(503)
+      context.environment.CRM_PREVIEW_DATABASE_APPROVED = 'true'
       context.user = null
       expect((await call(body)).status).toBe(401)
       context.user = { id: ids.actor }

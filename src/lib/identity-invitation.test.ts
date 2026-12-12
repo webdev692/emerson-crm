@@ -6,7 +6,11 @@ import type { UserValidateEvent } from '@netlify/functions'
 // No service, account, mailer or database is invoked by this contract test.
 vi.mock('../../db/index', () => ({ database: vi.fn() }))
 const functions = import.meta.glob<{ default?: unknown }>(
-  '/netlify/functions/**/*.{mts,ts,mjs,js}',
+  [
+    '/netlify/functions/**/*.{mts,ts,mjs,js}',
+    '!/netlify/functions/**/*.d.mts',
+    '!/netlify/functions/**/*.d.ts',
+  ],
   { eager: true },
 )
 

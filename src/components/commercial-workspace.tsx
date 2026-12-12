@@ -1,3 +1,7 @@
+import {
+  CommercialLifecyclePanel,
+  CommercialReporting,
+} from './commercial-lifecycle'
 import { useCallback, useEffect, useState } from 'react'
 import { commercialStages, type CommercialLead } from '../lib/commercial'
 import './commercial-workspace.css'
@@ -82,7 +86,7 @@ export function CommercialWorkspace() {
   const nextStage = selected
     ? commercialStages[commercialStages.indexOf(selected.stage) + 1]
     : undefined
-  const inquiries = leads.filter((lead) => lead.kind === 'inquiry')
+  const inquiries = leads.filter((lead) => lead.kind !== 'newsletter')
   const results = inquiries.filter(
     (lead) =>
       (!stage || lead.stage === stage) && (!brand || lead.brand === brand),
@@ -215,6 +219,7 @@ export function CommercialWorkspace() {
           </p>
         </section>
       )}
+      <CommercialReporting />
       <div className="commercial-layout">
         <ul className="commercial-list">
           {results.map((lead) => (
@@ -260,7 +265,11 @@ export function CommercialWorkspace() {
                   ? 'Confirmation required; not subscribed'
                   : selected.newsletterStatus === 'suppressed'
                     ? 'Suppressed by no-contact restriction'
-                    : 'Not requested'}
+                    : selected.newsletterStatus === 'confirmed'
+                      ? 'Confirmed subscription'
+                      : selected.newsletterStatus === 'unsubscribed'
+                        ? 'Unsubscribed'
+                        : 'Not requested'}
               </dd>
               <dt>Request</dt>
               <dd className="commercial-message">{selected.message}</dd>
@@ -315,6 +324,11 @@ export function CommercialWorkspace() {
                   </button>
                 </form>
               )}
+            <CommercialLifecyclePanel
+              key={selected.id}
+              leadId={selected.id}
+              onUpdated={() => void reload()}
+            />
             <p className="commercial-note">
               Closed Won records acceptance, not revenue. Payment Collected and
               later stages require verified payment reconciliation; payment

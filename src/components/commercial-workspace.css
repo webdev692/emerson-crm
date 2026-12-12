@@ -157,3 +157,26 @@
     flex: 1 1 12rem;
   }
 }
+.commercial-lifecycle {
+  border-top: 1px solid #c4cec7;
+  margin-top: 1.5rem;
+  padding-top: 0.5rem;
+}
+.commercial-lifecycle fieldset {
+  min-width: 0;
+  border: 1px solid #c4cec7;
+  padding: 1rem;
+}
+.commercial-lifecycle input,
+.commercial-lifecycle select {
+  width: 100%;
+}
+.commercial-lifecycle button {
+  margin: 0.5rem 0.5rem 0.5rem 0;
+}
+.commercial-lifecycle form {
+  margin-block: 1rem;
+}
+.commercial-lifecycle li {
+  margin-block: 0.6rem;
+}

@@ -1,3 +1,6 @@
+import { sandboxProgress } from './commercial-progress.mts'
+import { captureNewsletter } from './commercial-newsletter.mts'
+import { resolveCommercialOffer } from './commercial-offers.mts'
 import { hasCommercialSuppression } from './commercial-suppression.mts'
 import { verifyCommercialMilestone } from './commercial-milestone.mts'
 import { and, eq, lt, sql } from 'drizzle-orm'
@@ -6,6 +9,7 @@ import {
   commercialLeads,
   commercialEvents,
   commercialRateLimits,
+  commercialSubscriptions,
   members,
   records,
 } from '../../../db/schema'
@@ -33,7 +37,7 @@ export async function commercialMember(userId: string) {
   )
   return member
 }
-export async function captureCommercial(payload: Capture) {
+export async function captureCommercial(payload: Capture, preview = false) {
   return database().transaction(async (tx) => {
     // Same lock as suppression and other CRM authority writes prevents a no-contact race.
     await tx.execute(sql`SELECT pg_advisory_xact_lock(7031926)`)
@@ -116,8 +120,23 @@ export async function captureCommercial(payload: Capture) {
             : 'Service follow-up only',
         privacyVersion: payload.privacyVersion,
         attribution: payload.attribution,
+        offerId:
+          (
+            resolveCommercialOffer(
+              payload.offerId,
+              payload.service,
+              preview,
+            ) as { id?: string }
+          ).id || payload.offerId,
+        offerSnapshot: resolveCommercialOffer(
+          payload.offerId,
+          payload.service,
+          preview,
+        ),
+        consultation: payload.consultation,
       })
       .returning({ id: commercialLeads.id })
+    await captureNewsletter(tx, payload, noContact)
     return { ok: true, reference: lead.id }
   })
 }
@@ -147,6 +166,11 @@ export async function listCommercial(member: Member) {
         newsletterStatus: commercialLeads.newsletterStatus,
         contactPermission: commercialLeads.contactPermission,
         attribution: commercialLeads.attribution,
+        offerId: commercialLeads.offerId,
+        offerSnapshot: commercialLeads.offerSnapshot,
+        consultation: commercialLeads.consultation,
+        assignedOwnerId: commercialLeads.assignedOwnerId,
+        opportunityId: commercialLeads.opportunityId,
         revision: commercialLeads.revision,
         createdAt: commercialLeads.createdAt,
         updatedAt: commercialLeads.updatedAt,
@@ -162,6 +186,7 @@ export async function listCommercial(member: Member) {
       .select()
       .from(records)
       .where(eq(records.kind, 'contact'))
+    const subscriptions = await tx.select().from(commercialSubscriptions)
     // Expose only effective restrictions, never their private matching records.
     return {
       leads: rows.map((row) =>
@@ -174,7 +199,14 @@ export async function listCommercial(member: Member) {
                   ? 'suppressed'
                   : row.newsletterStatus,
             }
-          : row,
+          : {
+              ...row,
+              newsletterStatus:
+                row.newsletterStatus === 'pending-confirmation'
+                  ? subscriptions.find((s) => s.email === row.email)?.status ||
+                    row.newsletterStatus
+                  : row.newsletterStatus,
+            },
       ),
       limit: 200,
       canWrite: canWriteCommercial(current),
@@ -184,6 +216,7 @@ export async function listCommercial(member: Member) {
 export async function updateCommercial(
   member: Member,
   input: ReturnType<typeof parseStage>,
+  sandbox = false,
 ) {
   return database().transaction(async (tx) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(7031926)`)
@@ -202,7 +235,7 @@ export async function updateCommercial(
       .where(eq(commercialLeads.id, input.id))
     requireValue(lead, 'Commercial inquiry not found.', 404)
     requireValue(
-      lead.kind === 'inquiry',
+      lead.kind !== 'newsletter',
       'Newsletter requests do not enter the sales pipeline.',
     )
     requireValue(
@@ -228,8 +261,15 @@ export async function updateCommercial(
       (stage) => stage === lead.stage,
     )
     const nextIndex = commercialStages.indexOf(input.stage)
+    const progress = sandbox
+      ? await sandboxProgress(tx, lead.id, input.opportunityId)
+      : { paid: false, delivered: false, renewal: false }
     requireValue(
-      nextIndex < commercialStages.indexOf('Delivered'),
+      nextIndex < commercialStages.indexOf('Delivered') ||
+        (sandbox &&
+          (input.stage === 'Delivered'
+            ? progress.delivered
+            : progress.renewal)),
       'Verified fulfillment is required before delivery or renewal stages.',
       409,
     )
@@ -240,7 +280,8 @@ export async function updateCommercial(
     )
     requireValue(
       nextIndex < commercialStages.indexOf('Payment Collected') ||
-        lead.paymentStatus === 'confirmed',
+        lead.paymentStatus === 'confirmed' ||
+        (sandbox && progress.paid),
       'Verified payment reconciliation is required before payment or delivery stages.',
       409,
     )

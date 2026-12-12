@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm'
 import type { RecordData, JsonObject } from '../src/lib/crm-types'
 import {
   pgTable,
@@ -8,6 +9,7 @@ import {
   jsonb,
   boolean,
   uniqueIndex,
+  check,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core'
 export const members = pgTable('crm_members', {
@@ -236,6 +238,14 @@ export const commercialLeads = pgTable('crm_commercial_leads', {
     .notNull(),
   attribution: jsonb().$type<Record<string, string>>().notNull().default({}),
   paymentStatus: text('payment_status').notNull().default('unverified'),
+  offerId: text('offer_id').notNull().default(''),
+  offerSnapshot: jsonb('offer_snapshot')
+    .$type<Record<string, unknown>>()
+    .notNull()
+    .default({}),
+  consultation: jsonb().$type<Record<string, string>>().notNull().default({}),
+  assignedOwnerId: uuid('assigned_owner_id').references(() => members.id),
+  opportunityId: uuid('opportunity_id').references(() => records.id),
   revision: integer().notNull().default(1),
   createdAt: timestamp('created_at', { withTimezone: true })
     .defaultNow()
@@ -263,4 +273,134 @@ export const commercialRateLimits = pgTable('crm_commercial_rate_limits', {
   key: text().primaryKey(),
   windowStarted: timestamp('window_started', { withTimezone: true }).notNull(),
   count: integer().notNull(),
+}).enableRLS()
+
+// Phase II lifecycle data remains separate from applicant/student/person records.
+export const commercialSubscriptions = pgTable('crm_commercial_subscriptions', {
+  id: uuid().defaultRandom().primaryKey(),
+  email: text().notNull().unique(),
+  status: text().notNull().default('pending-confirmation'),
+  preferences: jsonb()
+    .$type<{ brands: string[]; topics: string[] }>()
+    .notNull(),
+  privacyVersion: text('privacy_version').notNull(),
+  revision: integer().notNull().default(1),
+  confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+}).enableRLS()
+export const commercialTokens = pgTable('crm_commercial_tokens', {
+  hash: text().primaryKey(),
+  subscriptionId: uuid('subscription_id')
+    .notNull()
+    .references(() => commercialSubscriptions.id),
+  purpose: text().notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  usedAt: timestamp('used_at', { withTimezone: true }),
+}).enableRLS()
+export const commercialLifecycleEvents = pgTable(
+  'crm_commercial_lifecycle_events',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    idempotencyKey: uuid('idempotency_key').notNull().unique(),
+    payloadHash: text('payload_hash').notNull(),
+    leadId: uuid('lead_id').references(() => commercialLeads.id),
+    actorId: uuid('actor_id').references(() => members.id),
+    kind: text().notNull(),
+    payload: jsonb().$type<Record<string, unknown>>().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+).enableRLS()
+export const commercialFollowups = pgTable('crm_commercial_followups', {
+  id: uuid().defaultRandom().primaryKey(),
+  leadId: uuid('lead_id')
+    .notNull()
+    .references(() => commercialLeads.id),
+  ownerId: uuid('owner_id')
+    .notNull()
+    .references(() => members.id),
+  title: text().notNull(),
+  dueAt: timestamp('due_at', { withTimezone: true }).notNull(),
+  status: text().notNull().default('open'),
+  revision: integer().notNull().default(1),
+}).enableRLS()
+export const commercialOrders = pgTable(
+  'crm_commercial_orders',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    leadId: uuid('lead_id')
+      .notNull()
+      .references(() => commercialLeads.id),
+    proposalId: uuid('proposal_id')
+      .notNull()
+      .references(() => records.id),
+    proposalRevision: integer('proposal_revision').notNull(),
+    idempotencyKey: uuid('idempotency_key').notNull().unique(),
+    payloadHash: text('payload_hash').notNull(),
+    mode: text().notNull().default('synthetic-sandbox'),
+    amountMinor: integer('amount_minor').notNull(),
+    currency: text().notNull(),
+    invoiceReference: text('invoice_reference').notNull().unique(),
+    contractingEntityKey: text('contracting_entity_key').notNull(),
+    parentOfferId: text('parent_offer_id').notNull().default(''),
+    components: jsonb()
+      .$type<
+        Array<{
+          offerId: string
+          quantity: number | null
+          deliveryBrand: string
+        }>
+      >()
+      .notNull()
+      .default([]),
+    allocations: jsonb()
+      .$type<
+        Array<{
+          offerId: string
+          brand: string
+          amountMinor: number
+          responsibility: string
+        }>
+      >()
+      .notNull()
+      .default([]),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    uniqueIndex('crm_commercial_order_proposal_unique').on(
+      t.leadId,
+      t.proposalId,
+      t.proposalRevision,
+    ),
+    uniqueIndex('crm_commercial_order_approved_revision_unique').on(
+      t.proposalId,
+      t.proposalRevision,
+    ),
+    check(
+      'crm_commercial_order_synthetic_only',
+      sql`${t.mode} = 'synthetic-sandbox'`,
+    ),
+    check('crm_commercial_order_positive', sql`${t.amountMinor} > 0`),
+  ],
+).enableRLS()
+export const commercialLedger = pgTable('crm_commercial_ledger', {
+  id: uuid().defaultRandom().primaryKey(),
+  orderId: uuid('order_id')
+    .notNull()
+    .references(() => commercialOrders.id),
+  providerEventId: text('provider_event_id').notNull().unique(),
+  transactionId: text('transaction_id').notNull().unique(),
+  kind: text().notNull(),
+  amountMinor: integer('amount_minor').notNull(),
+  currency: text().notNull(),
+  payloadHash: text('payload_hash').notNull(),
+  details: jsonb().$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: timestamp('created_at', { withTimezone: true })
+    .defaultNow()
+    .notNull(),
 }).enableRLS()
