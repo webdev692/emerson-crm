@@ -211,3 +211,56 @@ export const educationHostedObservations = pgTable(
     evidenceSource: text('evidence_source').notNull(),
   },
 )
+
+// Commercial capture is isolated from shared person, applicant and student records.
+// No implicit contact merge, education enrollment, marketing permission or payment.
+export const commercialLeads = pgTable('crm_commercial_leads', {
+  id: uuid().defaultRandom().primaryKey(),
+  idempotencyKey: uuid('idempotency_key').notNull().unique(),
+  payloadHash: text('payload_hash').notNull(),
+  kind: text().notNull(),
+  brand: text().notNull(),
+  service: text().notNull(),
+  name: text().notNull(),
+  email: text().notNull(),
+  organization: text().notNull().default(''),
+  message: text().notNull().default(''),
+  stage: text().notNull().default('New Prospect'),
+  newsletterStatus: text('newsletter_status')
+    .notNull()
+    .default('not-requested'),
+  contactPermission: text('contact_permission').notNull(),
+  privacyVersion: text('privacy_version').notNull(),
+  consentAt: timestamp('consent_at', { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+  attribution: jsonb().$type<Record<string, string>>().notNull().default({}),
+  paymentStatus: text('payment_status').notNull().default('unverified'),
+  revision: integer().notNull().default(1),
+  createdAt: timestamp('created_at', { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+}).enableRLS()
+export const commercialEvents = pgTable('crm_commercial_events', {
+  id: uuid().defaultRandom().primaryKey(),
+  leadId: uuid('lead_id')
+    .notNull()
+    .references(() => commercialLeads.id),
+  actorId: uuid('actor_id')
+    .notNull()
+    .references(() => members.id),
+  fromStage: text('from_stage').notNull(),
+  toStage: text('to_stage').notNull(),
+  evidence: text().notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+}).enableRLS()
+export const commercialRateLimits = pgTable('crm_commercial_rate_limits', {
+  key: text().primaryKey(),
+  windowStarted: timestamp('window_started', { withTimezone: true }).notNull(),
+  count: integer().notNull(),
+}).enableRLS()

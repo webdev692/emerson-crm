@@ -1,0 +1,55 @@
+export const commercialStages = [
+  'New Prospect',
+  'Qualified Lead',
+  'Contacted',
+  'Engaged',
+  'Discovery Scheduled',
+  'Proposal Submitted',
+  'Negotiation',
+  'Closed Won',
+  'Payment Collected',
+  'Delivered',
+  'Renewal or Referral',
+] as const
+export type CommercialStage = (typeof commercialStages)[number]
+export const commercialServices = [
+  'research-communication',
+  'operations-sports',
+  'institutional-training',
+  'educational-resources',
+  'partnership',
+  'sponsorship',
+  'digital-resources',
+  'general',
+] as const
+export type CommercialLead = {
+  id: string
+  kind: 'inquiry' | 'newsletter'
+  brand: 'TEE' | 'TEA' | 'EPDG'
+  service: string
+  name: string
+  email: string
+  organization: string
+  message: string
+  stage: CommercialStage
+  newsletterStatus: 'not-requested' | 'pending-confirmation' | 'suppressed'
+  contactPermission:
+    'Service follow-up only' | 'Newsletter confirmation only' | 'Do not contact'
+  attribution: Record<string, string>
+  revision: number
+  createdAt: string
+  updatedAt: string
+}
+export const canReadCommercial = (member: {
+  active: boolean
+  role: string
+  commercial?: boolean
+}) => member.active && (member.role === 'owner' || member.commercial === true)
+export const canWriteCommercial = (member: {
+  active: boolean
+  role: string
+  commercial?: boolean
+}) =>
+  member.active &&
+  (member.role === 'owner' ||
+    (member.role === 'manager' && member.commercial === true))

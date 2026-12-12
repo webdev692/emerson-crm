@@ -487,3 +487,12 @@ it('filters GET and CSV records while preserving stable IDs, links and formula s
   expect(csv).not.toContain('private-record')
   expect(json.staff[0]).not.toHaveProperty('email')
 })
+
+it('blocks all existing CRM API database work on unapproved nonproduction previews', async () => {
+  const context = {
+    deploy: { context: 'deploy-preview', published: false },
+  } as Parameters<typeof handler>[1]
+  const response = await handler(request(), context)
+  expect(response.status).toBe(503)
+  expect(fixture.database).not.toHaveBeenCalled()
+})

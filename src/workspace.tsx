@@ -46,6 +46,7 @@ import {
 } from './lib/rules'
 import { RecordSelector } from './components/record-selector'
 import { FoundationWorkspace } from './components/foundation-workspace'
+import { CommercialWorkspace } from './components/commercial-workspace'
 import { fields, labels } from './lib/fields'
 import type { RecordData } from './lib/crm-types'
 import type { FoundationMember } from './lib/foundation'
@@ -151,6 +152,7 @@ const nav = [
   ['Research', FlaskConical],
   ['Opportunities', BriefcaseBusiness],
   ['Pipeline', Columns3],
+  ['Commercial inquiries', BriefcaseBusiness],
   ['Tasks', ListChecks],
   ['Offers', Layers3],
   ['Approvals', ShieldCheck],
@@ -168,6 +170,8 @@ const pageKinds: Record<string, string[]> = {
   'No-contact': ['suppression'],
 }
 const descriptions: Record<string, string> = {
+  'Commercial inquiries':
+    'Professional service requests, campaign attribution and evidenced commercial stages.',
   Directory:
     'One place for people, organizations, and their connected relationships.',
   Workflows:
@@ -787,6 +791,8 @@ export function Workspace() {
               syntheticWebsiteIntake={syntheticWebsiteIntake}
               onOpenLegacy={() => go('Opportunities')}
             />
+          ) : page === 'Commercial inquiries' ? (
+            <CommercialWorkspace />
           ) : page === 'Dashboard' ? (
             <>
               <div className="overview-line">

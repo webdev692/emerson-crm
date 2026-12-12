@@ -1,0 +1,150 @@
+.commercial-workspace {
+  max-width: 88rem;
+  color: var(--text, #202522);
+}
+.commercial-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 1rem;
+  margin-block: 1.5rem;
+}
+.commercial-toolbar label,
+.commercial-detail label {
+  display: grid;
+  gap: 0.4rem;
+  font-weight: 600;
+}
+.commercial-workspace select,
+.commercial-workspace textarea,
+.commercial-workspace button {
+  font: inherit;
+}
+.commercial-workspace select,
+.commercial-workspace textarea {
+  background: #fff;
+  border: 1px solid #87928d;
+  border-radius: 0.35rem;
+  padding: 0.65rem;
+  color: #202522;
+}
+.commercial-workspace button {
+  cursor: pointer;
+  min-height: 44px;
+  border-radius: 0.35rem;
+  border: 1px solid #65766d;
+  background: #fff;
+  color: #1b4633;
+  padding: 0.65rem 0.8rem;
+}
+.commercial-workspace button:focus-visible,
+.commercial-workspace select:focus-visible,
+.commercial-workspace textarea:focus-visible {
+  outline: 3px solid #8c6f2b;
+  outline-offset: 3px;
+}
+.commercial-workspace button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+.commercial-stages {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 0.5rem;
+  margin-bottom: 1.5rem;
+}
+.commercial-stages button {
+  text-align: left;
+  font-size: 0.85rem;
+  display: grid;
+  gap: 0.5rem;
+}
+.commercial-stages strong {
+  font-size: 1.4rem;
+}
+.commercial-workspace button[aria-pressed='true'] {
+  background: #e9f1ec;
+  border-color: #204e38;
+  box-shadow: inset 0 0 0 1px #204e38;
+}
+.commercial-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+.commercial-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+.commercial-lead {
+  display: grid;
+  width: 100%;
+  gap: 0.5rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.commercial-lead small {
+  color: #46564d;
+}
+.commercial-detail {
+  background: #fff;
+  border: 1px solid #c4cec7;
+  padding: 1.25rem;
+  border-radius: 0.5rem;
+  overflow-wrap: anywhere;
+}
+.commercial-detail h2 {
+  margin-top: 0;
+}
+.commercial-detail dt {
+  font-weight: 700;
+  margin-top: 1rem;
+}
+.commercial-detail dd {
+  margin: 0.3rem 0 0;
+}
+.commercial-detail textarea {
+  width: 100%;
+  min-height: 110px;
+  box-sizing: border-box;
+  margin-top: 0.5rem;
+}
+.commercial-detail form {
+  border-top: 1px solid #c4cec7;
+  margin-top: 1.25rem;
+  padding-top: 0.5rem;
+}
+.commercial-detail form p,
+.commercial-note {
+  font-size: 0.85rem;
+  color: #46564d;
+}
+.commercial-message {
+  white-space: pre-wrap;
+}
+.commercial-error {
+  padding: 1rem;
+  color: #7c241b;
+  background: #fff2ee;
+  border-left: 3px solid #9b3024;
+}
+.commercial-newsletters {
+  border-top: 1px solid #c4cec7;
+  padding-top: 1rem;
+  margin-top: 2rem;
+}
+@media (max-width: 760px) {
+  .commercial-layout {
+    grid-template-columns: 1fr;
+  }
+  .commercial-toolbar {
+    align-items: stretch;
+  }
+  .commercial-toolbar label {
+    flex: 1 1 12rem;
+  }
+}

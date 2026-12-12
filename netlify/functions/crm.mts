@@ -1,3 +1,4 @@
+import { previewDatabaseAllowed } from './lib/preview-database-gate.mts'
 import { getUser, admin } from '@netlify/identity'
 import { and, eq, sql } from 'drizzle-orm'
 import { database } from '../../db/index'
@@ -56,6 +57,17 @@ type WriteTransaction = Parameters<
 >[0]
 export default async function (req: Request, context?: Context) {
   try {
+    if (
+      !previewDatabaseAllowed((key) => Netlify.env.get(key), context?.deploy)
+    ) {
+      return Response.json(
+        {
+          error:
+            'Preview database access is disabled until an isolated synthetic database is verified.',
+        },
+        { status: 503, headers: { 'Cache-Control': 'no-store' } },
+      )
+    }
     const user = await getUser()
     if (!user)
       return Response.json(
