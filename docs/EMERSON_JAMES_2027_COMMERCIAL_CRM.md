@@ -1,6 +1,12 @@
 # Emerson–James 2027: commercial CRM implementation
 
-Status: implemented on a development branch; not deployed or connected to real intake. No production database migration, provider setting, payment, outbound email or staff grant was made by this work.
+Status: implemented on a development branch and uploaded to a protected, API-disabled draft preview; not published to production or connected to real intake. No production database migration, site-level provider setting, payment, outbound email or staff grant was made by this work. The draft has deployment-only disabling overrides as recorded below.
+
+## Final protected draft receipt
+
+Tested/deployed code revision: `7b29af412438ee2dc84bb52cf13828c4ce2955ba`. Draft deployment: `6b1da05901782f08e622dd06`, available at https://6b1da05901782f08e622dd06--emerson-crm.netlify.app and alias https://emerson-james-2027--emerson-crm.netlify.app. Provider readback records ready / deploy-preview, `published_at: null`, no database branch, migrations, snapshots or source zip. The no-build upload explicitly disabled commercial intake and preview database access and cleared the deploy-only database URL and intake token. Existing site settings were not changed.
+
+Anonymous requests to `/`, `/api/crm` and `/api/commercial/pipeline` returned 401, confirming the existing hosting SSO boundary. This does not prove authenticated API/database integration. Production remains deployment `6ae7ce5e81c5dbaee8745b0d`. Full local validation and the synthetic browser limits are detailed below. This later documentation-only receipt does not change or rebuild the tested application.
 
 ## Authoritative repository and existing architecture
 
