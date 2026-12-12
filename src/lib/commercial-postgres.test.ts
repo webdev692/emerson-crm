@@ -1,6 +1,6 @@
 // @vitest-environment node
 // Opt-in real HTTP → production website proxy → production CRM handler → real
-// PostgreSQL. Only Identity and the database factory are injected. Synthetic
+// PostgreSQL. Identity, server catalog fixtures and the database factory are injected. Synthetic
 // .invalid records and ephemeral secrets only; no external request is allowed.
 import {
   afterAll,
@@ -33,6 +33,11 @@ const fixture = vi.hoisted(() => ({
   user: null as { id: string } | null,
   unavailable: false,
   env: {} as Record<string, string>,
+  registry: {
+    schemaVersion: 1,
+    registryVersion: 'synthetic-batch-i',
+    offers: [] as Record<string, unknown>[],
+  },
 }))
 vi.mock('../../db/index', () => ({
   database: () => {
@@ -40,6 +45,9 @@ vi.mock('../../db/index', () => ({
       throw new Error('Synthetic database unavailable')
     return fixture.db
   },
+}))
+vi.mock('../../netlify/functions/lib/commercial-offer-registry.json', () => ({
+  default: fixture.registry,
 }))
 vi.mock('@netlify/identity', () => ({ getUser: async () => fixture.user }))
 import crmHandler from '../../netlify/functions/commercial.mts'
@@ -207,7 +215,54 @@ async function lifecycle(action: string, values: Record<string, unknown> = {}) {
     ...values,
   })
 }
+function syntheticOffer(id: string, ownerBrand: string, amountMinor: number) {
+  return {
+    id,
+    ownerBrand,
+    serviceId: 'research-communication',
+    title: 'Synthetic service',
+    summary: 'Isolated fixture only',
+    scope: ['Synthetic scope'],
+    exclusions: ['No real delivery'],
+    turnaround: null,
+    price: {
+      kind: 'fixed',
+      currency: 'USD',
+      amountMinor,
+      interval: null,
+      sourceText: 'Synthetic amount',
+    },
+    status: 'approved',
+    publication: {
+      previewApproved: true,
+      publicApproved: false,
+      checkoutApproved: false,
+    },
+    contractingEntityKey: null,
+    bundleComponents: [] as Array<{
+      offerId: string
+      quantity: number
+      deliveryBrand: string
+    }>,
+    source: {
+      fileName: 'synthetic-only.json',
+      sha256: 'a'.repeat(64),
+      recordId: id,
+    },
+    flagship: false,
+  }
+}
 async function seedApprovedProposal() {
+  const parentOffer = syntheticOffer('T-PARENT-01', 'TEE', 39900)
+  parentOffer.bundleComponents = [
+    { offerId: 'T-RESEARCH-01', quantity: 1, deliveryBrand: 'HELENA' },
+    { offerId: 'T-TEAM-01', quantity: 1, deliveryBrand: 'DARIN' },
+  ]
+  fixture.registry.offers = [
+    parentOffer,
+    syntheticOffer('T-RESEARCH-01', 'HELENA', 15000),
+    syntheticOffer('T-TEAM-01', 'DARIN', 15000),
+  ]
   const [lead] = await leadRows()
   const opportunityId = randomUUID(),
     proposalId = randomUUID()
@@ -231,6 +286,9 @@ async function seedApprovedProposal() {
       {
         email: lead.email,
         stage: 'S8',
+        sourceCategory: 'Inbound inquiry',
+        sourceEvidence: 'https://evidence.example.invalid/source',
+        discoveryAt: new Date(Date.now() - 120000).toISOString(),
         proposalId,
         writtenAcceptance:
           'https://evidence.example.invalid/synthetic-acceptance',
@@ -239,52 +297,98 @@ async function seedApprovedProposal() {
       opportunityId,
     ),
   )
-  await local.db
-    .insert(schema.records)
-    .values(
-      row(
-        'proposal',
-        { validUntil: '2099-12-31', price: '399.00' },
+  await local.db.insert(schema.records).values(
+    row(
+      'proposal',
+      {
+        validUntil: '2099-12-31',
+        price: '399.00',
+        offerId: 'T-PARENT-01',
+      },
+      proposalId,
+      opportunityId,
+    ),
+  )
+  await local.db.insert(schema.records).values([
+    row(
+      'approval',
+      { targetRevision: 1, decision: 'approved' },
+      randomUUID(),
+      proposalId,
+    ),
+    row(
+      'activity',
+      {
+        activityType: 'Proposal sent',
         proposalId,
-        opportunityId,
-      ),
-    )
-  await local.db
-    .insert(schema.records)
-    .values([
-      row(
-        'approval',
-        { targetRevision: 1, decision: 'approved' },
-        randomUUID(),
-        proposalId,
-      ),
-      row(
-        'activity',
-        { activityType: 'Proposal sent', proposalId },
-        randomUUID(),
-        opportunityId,
-      ),
-      row('workorder', { proposalId }, randomUUID(), opportunityId),
-    ])
+        contactEvent: true,
+        occurredAt: new Date(Date.now() - 120000).toISOString(),
+        evidence: 'https://evidence.example.invalid/sent',
+      },
+      randomUUID(),
+      opportunityId,
+    ),
+    row('workorder', { proposalId }, randomUUID(), opportunityId),
+    row(
+      'activity',
+      {
+        activityType: 'Client initiated contact',
+        occurredAt: new Date(Date.now() - 60000).toISOString(),
+        evidence: 'https://evidence.example.invalid/reply',
+        nextStep: 'Confirm remaining approvals',
+      },
+      randomUUID(),
+      opportunityId,
+    ),
+    row(
+      'discovery',
+      {
+        result: 'S5',
+        heldAt: new Date(Date.now() - 180000).toISOString(),
+        facts: 'Synthetic need',
+        buyerStatements: 'Synthetic buyer',
+        criteria: ['Met', 'Met', 'Met', 'Met', 'Met'],
+      },
+      randomUUID(),
+      opportunityId,
+    ),
+  ])
   // Explicit local fixture only: no original commercial offer approval is claimed.
   await local.db
     .update(schema.commercialLeads)
     .set({
-      offerId: 'SYNTHETIC-PARENT',
+      offerId: 'T-PARENT-01',
       offerSnapshot: {
-        syntheticFixture: true,
-        bundleComponents: [
-          {
-            offerId: 'SYNTHETIC-RESEARCH',
-            quantity: 1,
-            deliveryBrand: 'HELENA',
-          },
-          { offerId: 'SYNTHETIC-TEAM', quantity: 1, deliveryBrand: 'DARIN' },
-        ],
+        registryVersion: fixture.registry.registryVersion,
+        ...parentOffer,
       },
     })
     .where(eq(schema.commercialLeads.id, lead.id))
+  await linkAndQualify(lead.id, opportunityId)
   return { opportunityId, proposalId, leadId: lead.id }
+}
+async function linkAndQualify(leadId: string, opportunityId: string) {
+  for (const action of ['link-opportunity', 'qualification-review']) {
+    const [lead] = await local.db
+      .select()
+      .from(schema.commercialLeads)
+      .where(eq(schema.commercialLeads.id, leadId))
+    const response = await api('lifecycle', {
+      leadId,
+      revision: lead.revision,
+      idempotencyKey: randomUUID(),
+      action,
+      opportunityId,
+      ...(action === 'qualification-review'
+        ? {
+            confirmedNeed: 'Synthetic confirmed business need',
+            buyerRole: 'Synthetic budget role hypothesis',
+            evidence: 'https://evidence.example.invalid/qualification',
+          }
+        : {}),
+    })
+    expect(response.status, JSON.stringify(await response.json())).toBe(200)
+  }
 }
 async function advance(stage: string, opportunityId?: string) {
   const [lead] = await leadRows()
@@ -319,19 +423,19 @@ async function closedWonOrder() {
     contractingEntityKey: 'synthetic',
     allocations: [
       {
-        offerId: 'SYNTHETIC-RESEARCH',
+        offerId: 'T-RESEARCH-01',
         brand: 'HELENA',
         amountMinor: 15000,
         responsibility: 'Synthetic research component',
       },
       {
-        offerId: 'SYNTHETIC-TEAM',
+        offerId: 'T-TEAM-01',
         brand: 'DARIN',
         amountMinor: 15000,
         responsibility: 'Synthetic team component',
       },
       {
-        offerId: 'SYNTHETIC-PARENT',
+        offerId: 'T-PARENT-01',
         brand: 'TEE',
         amountMinor: 9900,
         responsibility: 'Synthetic coordination component',
@@ -396,6 +500,7 @@ describe.skipIf(!enabled)(
         return [
           '/api/commercial/intake',
           '/api/commercial/pipeline',
+          '/api/commercial/eligibility',
           '/api/commercial/stage',
         ].includes(new URL(request.url).pathname)
           ? crmHandler(request)
@@ -507,6 +612,8 @@ describe.skipIf(!enabled)(
         }),
       }
       fixture.user = { id: ids.owner }
+      fixture.registry.offers = []
+      fixture.registry.registryVersion = 'synthetic-batch-i'
       await local.pool.query(
         'TRUNCATE crm_commercial_events, crm_commercial_rate_limits, crm_commercial_leads, crm_commercial_subscriptions, crm_commercial_lifecycle_events, crm_records, crm_members, crm_audit CASCADE',
       )
@@ -703,6 +810,7 @@ describe.skipIf(!enabled)(
     })
     it('serializes concurrent stage changes, persists one audit event, and rejects stale reload revisions', async () => {
       await submit(sample())
+      await seedApprovedProposal()
       const [lead] = await leadRows()
       fixture.user = { id: ids.manager }
       const update = {
@@ -723,7 +831,7 @@ describe.skipIf(!enabled)(
       ).toHaveLength(1)
       const [saved] = await leadRows()
       expect(saved.stage).toBe('Qualified Lead')
-      expect(saved.revision).toBe(2)
+      expect(saved.revision).toBe(lead.revision + 1)
       expect((await api('stage', update)).status).toBe(409)
     })
     it('applies the real database rate limit to concurrent unique submissions', async () => {
@@ -1077,10 +1185,14 @@ describe.skipIf(!enabled)(
           )
         ).status,
       ).toBe(200)
+      const refs = await seedApprovedProposal()
       for (const stage of ['Qualified Lead', 'Contacted', 'Engaged'])
         expect((await advance(stage)).status).toBe(200)
       const [before] = await leadRows()
       const events = await local.db.select().from(schema.commercialEvents)
+      const baselineLifecycleEvents = await local.db
+        .select()
+        .from(schema.commercialLifecycleEvents)
       const identities: {
         service: string
         consultation: Record<string, string>
@@ -1135,7 +1247,7 @@ describe.skipIf(!enabled)(
       }
       expect(
         await local.db.select().from(schema.commercialLifecycleEvents),
-      ).toHaveLength(0)
+      ).toEqual(baselineLifecycleEvents)
       expect(
         (
           await lifecycle('consultation-update', {
@@ -1150,12 +1262,14 @@ describe.skipIf(!enabled)(
       const lifecycleEvents = await local.db
         .select()
         .from(schema.commercialLifecycleEvents)
-      expect(lifecycleEvents).toHaveLength(1)
-      expect(lifecycleEvents[0].payload.bookingConfirmed).toBe(false)
+      const manualEvents = lifecycleEvents.filter(
+        (event) => event.kind === 'consultation-request-updated',
+      )
+      expect(manualEvents).toHaveLength(1)
+      expect(manualEvents[0].payload.bookingConfirmed).toBe(false)
       expect(
         await local.db.select().from(schema.commercialOrders),
       ).toHaveLength(0)
-      const refs = await seedApprovedProposal()
       // Synthetic prior-stage fixture models a legacy Closed Won row. Capacity
       // must still block a NEW order without rewriting the historical lead.
       await local.db
@@ -1313,6 +1427,32 @@ describe.skipIf(!enabled)(
       const refs = await closedWonOrder()
       expect((await submit(sample())).status).toBe(200)
       const second = (await leadRows()).find((lead) => lead.id !== refs.leadId)!
+      await local.db
+        .update(schema.commercialLeads)
+        .set({
+          offerId: 'T-PARENT-01',
+          offerSnapshot: {
+            registryVersion: fixture.registry.registryVersion,
+            ...fixture.registry.offers[0],
+          },
+        })
+        .where(eq(schema.commercialLeads.id, second.id))
+      await linkAndQualify(second.id, refs.opportunityId)
+      const [linkedSecond] = await local.db
+        .select()
+        .from(schema.commercialLeads)
+        .where(eq(schema.commercialLeads.id, second.id))
+      expect(
+        (
+          await api('lifecycle', {
+            action: 'link-proposal',
+            leadId: second.id,
+            revision: linkedSecond.revision,
+            idempotencyKey: randomUUID(),
+            opportunityId: refs.opportunityId,
+          })
+        ).status,
+      ).toBe(200)
       for (const stage of [
         'Qualified Lead',
         'Contacted',
@@ -1423,6 +1563,8 @@ describe.skipIf(!enabled)(
         orderId: refs.orderId,
         opportunityId: refs.opportunityId,
         evidence: 'https://evidence.example.invalid/synthetic-delivery',
+        acceptanceEvidence:
+          'https://evidence.example.invalid/accepted-completion',
       }
       expect((await lifecycle('delivery', evidence)).status).toBe(409)
       expect((await webhook(paymentEvent(refs.orderId))).status).toBe(200)
@@ -1446,21 +1588,255 @@ describe.skipIf(!enabled)(
         data: {
           proposalId: refs.proposalId,
           acceptedAt: new Date().toISOString(),
+          acceptedBy: ids.owner,
         },
       })
+      expect(
+        (
+          await lifecycle('delivery', {
+            ...evidence,
+            acceptanceEvidence: undefined,
+          })
+        ).status,
+      ).toBe(409)
       expect((await lifecycle('delivery', evidence)).status).toBe(200)
       expect((await advance('Delivered', refs.opportunityId)).status).toBe(200)
       expect(
         (await advance('Renewal or Referral', refs.opportunityId)).status,
       ).toBe(409)
-      expect((await lifecycle('renewal', evidence)).status).toBe(200)
-      expect((await lifecycle('referral', evidence)).status).toBe(200)
+      expect((await lifecycle('renewal', evidence)).status).toBe(409)
+      const consent = {
+        ...evidence,
+        consentEvidence: 'https://evidence.example.invalid/consent',
+        opportunityEvidence: 'https://evidence.example.invalid/renewal',
+      }
+      expect((await lifecycle('renewal', consent)).status).toBe(200)
+      expect((await lifecycle('referral', consent)).status).toBe(200)
       expect(
         (await advance('Renewal or Referral', refs.opportunityId)).status,
       ).toBe(200)
       const report = await (await api('report')).json()
       expect(report.totals[0].grossExternalReceiptsMinor).toBe(39900)
       expect(report.orders).toHaveLength(1)
+    })
+    it('explains missing evidence without advancing or leaking restricted records', async () => {
+      for (const invalid of [
+        '',
+        '-'.repeat(36),
+        'a'.repeat(36),
+        'not-a-uuid',
+      ]) {
+        const denied = await api('eligibility?leadId=' + invalid)
+        expect(denied.status).toBe(400)
+        expect(await denied.text()).not.toMatch(
+          /invalid input syntax|postgres|UUID cast/i,
+        )
+      }
+      await submit(sample())
+      const [lead] = await leadRows()
+      await local.db.insert(schema.records).values({
+        kind: 'opportunity',
+        title: 'PRIVATE HR TITLE',
+        ownerId: ids.owner,
+        access: 'hr',
+        data: { email: lead.email, privateNote: 'SECRET HR' },
+      })
+      const response = await api('eligibility?leadId=' + lead.id)
+      expect(response.status).toBe(200)
+      const result = await response.json()
+      expect(result.canAdvance).toBe(false)
+      expect(result.missing.join(' ')).toContain('Link an accessible')
+      expect(JSON.stringify(result)).not.toMatch(
+        /PRIVATE HR|SECRET HR|@example/,
+      )
+      expect((await advance('Qualified Lead')).status).toBe(409)
+      expect(
+        await local.db.select().from(schema.commercialEvents),
+      ).toHaveLength(0)
+    })
+    it('requires actual contact reply and discovery proof, not a booking request or enum arrays', async () => {
+      await submit(sample())
+      const refs = await seedApprovedProposal()
+      expect((await advance('Qualified Lead', refs.opportunityId)).status).toBe(
+        200,
+      )
+      await local.pool.query(
+        "DELETE FROM crm_records WHERE kind IN ('activity','discovery')",
+      )
+      const result = await (
+        await api('eligibility?leadId=' + refs.leadId)
+      ).json()
+      expect(result.canAdvance).toBe(false)
+      expect((await advance('Contacted', refs.opportunityId)).status).toBe(409)
+      expect(
+        (
+          await lifecycle(['assign'] as unknown as string, {
+            ownerId: ids.owner,
+          })
+        ).status,
+      ).toBe(400)
+      expect(
+        (
+          await lifecycle('qualification-review', {
+            opportunityId: refs.opportunityId,
+            confirmedNeed: 'Need',
+            buyerRole: 'Role',
+            evidence: 'https://evidence.example.invalid/proof?token=secret',
+          })
+        ).status,
+      ).toBe(409)
+    })
+    it('rejects same-email foreign opportunity stage, order and lifecycle chains and blocks relinking', async () => {
+      const refs = await closedWonOrder()
+      const [opportunity] = await local.db
+        .select()
+        .from(schema.records)
+        .where(eq(schema.records.id, refs.opportunityId))
+      const [foreign] = await local.db
+        .insert(schema.records)
+        .values({
+          kind: 'opportunity',
+          title: 'Other synthetic same-email opportunity',
+          ownerId: ids.owner,
+          data: { ...opportunity.data },
+        })
+        .returning()
+      expect(
+        (await lifecycle('link-opportunity', { opportunityId: foreign.id }))
+          .status,
+      ).toBe(409)
+      expect(
+        (await lifecycle('link-proposal', { opportunityId: foreign.id }))
+          .status,
+      ).toBe(409)
+      expect((await advance('Payment Collected', foreign.id)).status).toBe(409)
+      expect(
+        (
+          await api('sandbox/order', {
+            ...refs.orderInput,
+            idempotencyKey: randomUUID(),
+            opportunityId: foreign.id,
+          })
+        ).status,
+      ).toBe(409)
+      expect(
+        (
+          await lifecycle('delivery', {
+            orderId: refs.orderId,
+            opportunityId: foreign.id,
+            evidence: 'https://evidence.example.invalid/completed',
+          })
+        ).status,
+      ).toBe(409)
+      expect(
+        await local.db.select().from(schema.commercialOrders),
+      ).toHaveLength(1)
+    })
+    it('reports current refund and approval holds without rewriting a historical stage', async () => {
+      const refs = await closedWonOrder()
+      expect((await webhook(paymentEvent(refs.orderId))).status).toBe(200)
+      expect(
+        (await advance('Payment Collected', refs.opportunityId)).status,
+      ).toBe(200)
+      const before = (await leadRows())[0]
+      expect(
+        (
+          await webhook(
+            paymentEvent(refs.orderId, { kind: 'refund', amountMinor: 100 }),
+          )
+        ).status,
+      ).toBe(200)
+      const result = await (
+        await api('eligibility?leadId=' + refs.leadId)
+      ).json()
+      expect(result.currentEvidenceValid).toBe(false)
+      expect(result.holds.join(' ')).toContain('refund')
+      const after = (await leadRows())[0]
+      expect(after.stage).toBe(before.stage)
+      expect(after.revision).toBe(before.revision)
+      await local.db
+        .update(schema.records)
+        .set({ revision: 2 })
+        .where(eq(schema.records.id, refs.proposalId))
+      const stale = await (
+        await api('eligibility?leadId=' + refs.leadId)
+      ).json()
+      expect(stale.holds.join(' ')).toContain('approval')
+      expect((await advance('Delivered', refs.opportunityId)).status).toBe(409)
+    })
+    it('holds an earlier approved proposal when the latest completed discovery no longer qualifies', async () => {
+      const refs = await closedWonOrder(),
+        before = (await leadRows())[0]
+      await local.db.insert(schema.records).values({
+        kind: 'discovery',
+        title: 'Synthetic later discovery review',
+        ownerId: ids.owner,
+        parentId: refs.opportunityId,
+        data: {
+          heldAt: new Date(Date.now() - 1000).toISOString(),
+          result: 'H2',
+          criteria: ['Met', 'Met', 'Unclear', 'Met', 'Met'],
+          facts: 'Updated synthetic facts',
+          buyerStatements: 'Changed synthetic need',
+        },
+      })
+      const report = await (
+        await api('eligibility?leadId=' + refs.leadId)
+      ).json()
+      expect(report.currentEvidenceValid).toBe(false)
+      expect(report.holds.join(' ')).toContain('S5')
+      expect(
+        (
+          await api('sandbox/order', {
+            ...refs.orderInput,
+            idempotencyKey: randomUUID(),
+          })
+        ).status,
+      ).toBe(409)
+      expect(
+        (await advance('Payment Collected', refs.opportunityId)).status,
+      ).toBe(409)
+      const after = (await leadRows())[0]
+      expect(after.stage).toBe(before.stage)
+      expect(after.revision).toBe(before.revision)
+    })
+    it('holds new commitments after canonical withdrawal, term or registry revision changes while preserving receipts', async () => {
+      const refs = await closedWonOrder(),
+        parent = fixture.registry.offers[0],
+        before = (await leadRows())[0]
+      const publication = parent.publication as { previewApproved: boolean }
+      publication.previewApproved = false
+      let result = await (await api('eligibility?leadId=' + refs.leadId)).json()
+      expect(result.newCommitmentHold).toContain('server-approved')
+      let response = await api('sandbox/order', {
+        ...refs.orderInput,
+        idempotencyKey: randomUUID(),
+      })
+      expect(response.status).toBe(409)
+      expect(await response.text()).toContain('server-approved')
+      publication.previewApproved = true
+      const price = parent.price as { amountMinor: number }
+      price.amountMinor = 49900
+      result = await (await api('eligibility?leadId=' + refs.leadId)).json()
+      expect(result.newCommitmentHold).toContain('unchanged terms')
+      price.amountMinor = 39900
+      fixture.registry.registryVersion = 'synthetic-revised'
+      response = await api('sandbox/order', {
+        ...refs.orderInput,
+        idempotencyKey: randomUUID(),
+      })
+      expect(response.status).toBe(409)
+      expect((await webhook(paymentEvent(refs.orderId))).status).toBe(200)
+      expect(
+        (await advance('Payment Collected', refs.opportunityId)).status,
+      ).toBe(200)
+      expect(
+        await local.db.select().from(schema.commercialOrders),
+      ).toHaveLength(1)
+      const report = await (await api('report')).json()
+      expect(report.totals[0].grossExternalReceiptsMinor).toBe(39900)
+      expect(before.stage).toBe('Closed Won')
+      expect((await leadRows())[0].stage).toBe('Payment Collected')
     })
     it('replays the additive migration and enforces database immutability and public access denial', async () => {
       const refs = await closedWonOrder()

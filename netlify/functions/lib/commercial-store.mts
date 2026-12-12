@@ -1,3 +1,8 @@
+import {
+  linkedCommercialOpportunity,
+  loadCommercialEvidence,
+  requireCommercialEvidence,
+} from './commercial-evidence.mts'
 import { sandboxProgress } from './commercial-progress.mts'
 import { captureNewsletter } from './commercial-newsletter.mts'
 import { resolveCommercialOffer } from './commercial-offers.mts'
@@ -21,6 +26,7 @@ import {
 } from '../../../src/lib/commercial'
 import {
   requireValue,
+  uuid,
   type Capture,
   type parseStage,
 } from './commercial-protocol.mts'
@@ -258,6 +264,16 @@ export async function updateCommercial(
       'No-contact restriction is active.',
       403,
     )
+    const linked = linkedCommercialOpportunity(
+      actor,
+      lead,
+      await tx.select().from(records),
+      input.opportunityId,
+    )
+    requireCommercialEvidence(
+      await loadCommercialEvidence(tx, actor, lead, sandbox),
+      input.stage,
+    )
     const currentIndex = commercialStages.findIndex(
       (stage) => stage === lead.stage,
     )
@@ -269,7 +285,7 @@ export async function updateCommercial(
       409,
     )
     const progress = sandbox
-      ? await sandboxProgress(tx, lead.id, input.opportunityId)
+      ? await sandboxProgress(tx, lead.id, linked.id)
       : { paid: false, delivered: false, renewal: false }
     requireValue(
       nextIndex < commercialStages.indexOf('Delivered') ||
@@ -297,7 +313,7 @@ export async function updateCommercial(
       await tx.select().from(records),
       lead.email,
       input.stage,
-      input.opportunityId,
+      linked.id,
     )
     await tx
       .update(commercialLeads)
@@ -322,5 +338,31 @@ export async function updateCommercial(
         : input.evidence,
     })
     return { ok: true, revision: lead.revision + 1 }
+  })
+}
+
+export async function getCommercialEligibility(
+  member: Member,
+  id: string,
+  sandbox = false,
+) {
+  requireValue(uuid(id), 'Commercial inquiry reference required.')
+  return database().transaction(async (tx) => {
+    await tx.execute(sql.raw('SELECT pg_advisory_xact_lock(7031926)'))
+    const [actor] = await tx
+      .select()
+      .from(members)
+      .where(eq(members.id, member.id))
+    requireValue(
+      actor && canReadCommercial(actor),
+      'Current commercial access required.',
+      403,
+    )
+    const [lead] = await tx
+      .select()
+      .from(commercialLeads)
+      .where(eq(commercialLeads.id, id))
+    requireValue(lead, 'Commercial inquiry not found.', 404)
+    return loadCommercialEvidence(tx, actor, lead, sandbox)
   })
 }

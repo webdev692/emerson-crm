@@ -1,3 +1,11 @@
+import {
+  linkedCommercialOpportunity,
+  loadCommercialEvidence,
+  requireCommercialEvidence,
+  evidenceLink,
+} from './commercial-evidence.mts'
+import { createFoundationRead } from './foundation.mts'
+import { normalize } from '../../../src/lib/rules'
 import { createHash } from 'node:crypto'
 import { eq, sql } from 'drizzle-orm'
 import { database } from '../../../db/index'
@@ -117,6 +125,11 @@ export async function changeCommercialLifecycle(
     'evidence',
     'status',
     'orderId',
+    'confirmedNeed',
+    'buyerRole',
+    'consentEvidence',
+    'opportunityEvidence',
+    'acceptanceEvidence',
   ]
   requireValue(
     Object.keys(value).every((k) => allowed.includes(k)),
@@ -129,16 +142,19 @@ export async function changeCommercialLifecycle(
     'Current inquiry and request references required.',
   )
   requireValue(
-    [
-      'assign',
-      'followup-create',
-      'followup-complete',
-      'link-proposal',
-      'consultation-update',
-      'delivery',
-      'renewal',
-      'referral',
-    ].includes(String(value.action)),
+    typeof value.action === 'string' &&
+      [
+        'link-opportunity',
+        'qualification-review',
+        'assign',
+        'followup-create',
+        'followup-complete',
+        'link-proposal',
+        'consultation-update',
+        'delivery',
+        'renewal',
+        'referral',
+      ].includes(value.action),
     'Unknown lifecycle action.',
   )
   const input = { ...value, actorId: memberId }
@@ -256,7 +272,77 @@ export async function changeCommercialLifecycle(
         evidence: cleanText(value.evidence, 1000, true),
       }
       kind = 'followup-completed'
+    } else if (action === 'link-opportunity') {
+      requireValue(
+        uuid(value.opportunityId),
+        'Existing opportunity reference required.',
+      )
+      requireValue(
+        !lead.opportunityId || lead.opportunityId === value.opportunityId,
+        'The stored opportunity link cannot be swapped; review the existing chain.',
+        409,
+      )
+      const read = createFoundationRead(actor, rows)
+      const opportunity = rows.find(
+        (row) =>
+          row.id === value.opportunityId &&
+          row.kind === 'opportunity' &&
+          row.access !== 'hr' &&
+          read(row) &&
+          normalize(row.data.email || '') === normalize(lead.email),
+      )
+      requireValue(
+        opportunity &&
+          !opportunity.data.suppressed &&
+          /^S[1-9]$/.test(opportunity.data.stage || ''),
+        'Accessible active sales opportunity required.',
+        409,
+      )
+      updates.opportunityId = opportunity.id
+      payload = { opportunityId: opportunity.id }
+      kind = 'opportunity-linked'
+    } else if (action === 'qualification-review') {
+      const opportunity = linkedCommercialOpportunity(
+        actor,
+        lead,
+        rows,
+        value.opportunityId as string | undefined,
+      )
+      requireValue(
+        evidenceLink(value.evidence) &&
+          evidenceLink(opportunity.data.sourceEvidence) &&
+          opportunity.data.sourceCategory,
+        'Verified source and HTTPS qualification evidence required.',
+        409,
+      )
+      payload = {
+        opportunityId: opportunity.id,
+        confirmedNeed: cleanText(value.confirmedNeed, 1000, true),
+        buyerRole: cleanText(value.buyerRole, 300, true),
+        evidence: value.evidence,
+        sourceEvidence: opportunity.data.sourceEvidence,
+        sourceCategory: opportunity.data.sourceCategory,
+        formalS5Approval: false,
+      }
+      kind = 'qualification-reviewed'
     } else if (action === 'link-proposal') {
+      const linked = linkedCommercialOpportunity(
+        actor,
+        lead,
+        rows,
+        value.opportunityId as string | undefined,
+      )
+      const currentProposal = rows.find(
+        (row) =>
+          row.id === linked.data.proposalId &&
+          row.kind === 'proposal' &&
+          row.parentId === linked.id,
+      )
+      requireValue(
+        lead.offerId && currentProposal?.data.offerId === lead.offerId,
+        'Current proposal must match the inquiry canonical offer.',
+        409,
+      )
       requireValue(
         uuid(value.opportunityId),
         'Existing opportunity reference required.',
@@ -280,12 +366,13 @@ export async function changeCommercialLifecycle(
     } else if (action === 'consultation-update') {
       requireValue(
         lead.kind === 'consultation' &&
+          typeof value.status === 'string' &&
           [
             'requested',
             'cancelled',
             'reschedule-requested',
             'reviewed',
-          ].includes(String(value.status)),
+          ].includes(value.status),
         'Valid consultation request state required.',
       )
       updates.consultation = {
@@ -299,6 +386,16 @@ export async function changeCommercialLifecycle(
       }
       kind = 'consultation-request-updated'
     } else {
+      linkedCommercialOpportunity(
+        actor,
+        lead,
+        rows,
+        value.opportunityId as string | undefined,
+      )
+      requireCommercialEvidence(
+        await loadCommercialEvidence(tx, actor, lead, true),
+        action === 'delivery' ? 'Payment Collected' : 'Delivered',
+      )
       requireValue(
         uuid(value.orderId) && uuid(value.opportunityId),
         'Order and current opportunity required.',
@@ -363,7 +460,29 @@ export async function changeCommercialLifecycle(
         /^https:\/\/[^\s<>]+$/.test(evidence),
         'An HTTPS completion/renewal/referral evidence reference is required.',
       )
+      if (action === 'delivery')
+        requireValue(
+          evidenceLink(value.acceptanceEvidence),
+          'Completion acceptance evidence is required separately from internal handoff.',
+          409,
+        )
+      if (action !== 'delivery')
+        requireValue(
+          evidenceLink(value.consentEvidence) &&
+            evidenceLink(value.opportunityEvidence),
+          'Consent and actual renewal/referral opportunity evidence required.',
+          409,
+        )
       payload = {
+        ...(action === 'delivery'
+          ? { acceptanceEvidence: value.acceptanceEvidence }
+          : {}),
+        ...(action !== 'delivery'
+          ? {
+              consentEvidence: value.consentEvidence,
+              opportunityEvidence: value.opportunityEvidence,
+            }
+          : {}),
         orderId: order.id,
         proposalId: proposal.id,
         proposalRevision: proposal.revision,

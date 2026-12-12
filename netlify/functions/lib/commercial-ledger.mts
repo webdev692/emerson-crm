@@ -1,3 +1,8 @@
+import {
+  linkedCommercialOpportunity,
+  loadCommercialEvidence,
+  requireCommercialEvidence,
+} from './commercial-evidence.mts'
 import { requireCommercialOrderOffer } from './commercial-offers.mts'
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { eq, sql } from 'drizzle-orm'
@@ -261,6 +266,11 @@ export async function createSandboxOrder(
       'No-contact restriction is active.',
       403,
     )
+    linkedCommercialOpportunity(actor, lead, rows, input.opportunityId)
+    requireCommercialEvidence(
+      await loadCommercialEvidence(tx, actor, lead, true),
+      'Closed Won',
+    )
     verifyCommercialMilestone(
       actor,
       rows,
@@ -331,9 +341,8 @@ export async function createSandboxOrder(
         'Allocation must reference the parent or a registered component.',
       )
       requireValue(
-        ['HELENA', 'DARIN', 'TEE', 'TEA', 'EPDG'].includes(
-          String(item.brand),
-        ) &&
+        typeof item.brand === 'string' &&
+          ['HELENA', 'DARIN', 'TEE', 'TEA', 'EPDG'].includes(item.brand) &&
           Number.isSafeInteger(item.amountMinor) &&
           Number(item.amountMinor) >= 0,
         'Invalid management allocation.',

@@ -112,6 +112,23 @@ try {
       })
     if (url.pathname.endsWith('/pipeline'))
       result = { leads: [lead], canWrite: true }
+    else if (url.pathname.endsWith('/eligibility'))
+      result = {
+        currentStage: lead.stage,
+        nextStage: 'Discovery Scheduled',
+        canAdvance: false,
+        currentEvidenceValid: true,
+        newCommitmentHold:
+          'New proposal and order commitments require the current server-approved canonical offer, unchanged terms and matching registry revision. Historical receipts remain visible.',
+        holds: [],
+        missing: [
+          'Instructor capacity is pending; institutional scheduling remains closed.',
+          'Record verified discovery booking evidence or a completed meeting note; a request alone is insufficient.',
+        ],
+        hasLinkedOpportunity: false,
+        requirements: [],
+        mode: 'synthetic-sandbox',
+      }
     else if (url.pathname.endsWith('/details')) result = details
     else if (url.pathname.endsWith('/report'))
       result = {
@@ -180,6 +197,21 @@ try {
       .getByText('Unavailable: approved policy required', { exact: true })
       .waitFor()
     await page.getByText(/Instructor capacity is pending\./).waitFor()
+    await page.getByText(/New proposal and order commitments require/).waitFor()
+    await page
+      .getByRole('heading', { name: 'Sales evidence', exact: true })
+      .waitFor()
+    await page
+      .getByText('More evidence is required before the next stage.', {
+        exact: true,
+      })
+      .waitFor()
+    await page
+      .getByRole('button', {
+        name: 'Record prequalification review',
+        exact: true,
+      })
+      .waitFor()
     assert.equal(
       await page
         .getByRole('button', {

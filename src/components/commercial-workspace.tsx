@@ -7,6 +7,7 @@ import {
   commercialStages,
   institutionalSchedulingPaused,
   type CommercialLead,
+  type CommercialEligibility,
 } from '../lib/commercial'
 import './commercial-workspace.css'
 
@@ -39,12 +40,17 @@ export function CommercialWorkspace() {
   const [loading, setLoading] = useState(true)
   const [selectedId, setSelectedId] = useState('')
   const [evidence, setEvidence] = useState('')
-  const [opportunityId, setOpportunityId] = useState('')
+  const [eligibility, setEligibility] = useState<CommercialEligibility | null>(
+    null,
+  )
+  const [eligibilityError, setEligibilityError] = useState('')
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const reload = useCallback(async () => {
     setLoading(true)
     setError('')
+    setEligibility(null)
+    setEligibilityError('')
     try {
       const result = await request('pipeline')
       setError('')
@@ -87,6 +93,25 @@ export function CommercialWorkspace() {
     }
   }, [])
   const selected = leads.find((lead) => lead.id === selectedId)
+  useEffect(() => {
+    let active = true
+    if (!selectedId || loading) return
+    void request('eligibility?leadId=' + encodeURIComponent(selectedId))
+      .then((result) => {
+        if (active) setEligibility(result)
+      })
+      .catch((error) => {
+        if (active)
+          setEligibilityError(
+            error instanceof Error
+              ? error.message
+              : 'Sales evidence unavailable.',
+          )
+      })
+    return () => {
+      active = false
+    }
+  }, [selectedId, selected?.revision, loading])
   const nextStage = selected
     ? commercialStages[commercialStages.indexOf(selected.stage) + 1]
     : undefined
@@ -108,7 +133,9 @@ export function CommercialWorkspace() {
         revision: selected.revision,
         stage: nextStage,
         evidence,
-        ...(opportunityId ? { opportunityId } : {}),
+        ...(selected.opportunityId
+          ? { opportunityId: selected.opportunityId }
+          : {}),
       })
       setEvidence('')
       setNotice(`Stage updated to ${nextStage}.`)
@@ -235,7 +262,8 @@ export function CommercialWorkspace() {
                 onClick={() => {
                   setSelectedId(lead.id)
                   setEvidence('')
-                  setOpportunityId('')
+                  setEligibility(null)
+                  setEligibilityError('')
                 }}
               >
                 <strong>{lead.name || 'Newsletter request'}</strong>
@@ -294,6 +322,55 @@ export function CommercialWorkspace() {
                 not establish availability.
               </p>
             )}
+            <section aria-label="Sales evidence" className="commercial-note">
+              <h3>Sales evidence</h3>
+              <p>
+                Current authority is checked again when saving. Historical
+                stages are retained when proof changes.
+              </p>
+              {eligibilityError ? (
+                <p role="alert">
+                  Sales evidence unavailable: {eligibilityError}
+                </p>
+              ) : !eligibility ? (
+                <p role="status">Checking current sales evidence…</p>
+              ) : (
+                <>
+                  {eligibility.newCommitmentHold && (
+                    <p>{eligibility.newCommitmentHold}</p>
+                  )}
+                  {!eligibility.currentEvidenceValid && (
+                    <>
+                      <h4>Current review holds</h4>
+                      <ul>
+                        {eligibility.holds.map((reason) => (
+                          <li key={reason}>{reason}</li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                  <p role="status">
+                    {eligibility.nextStage
+                      ? eligibility.canAdvance
+                        ? 'Required evidence is present for the next stage.'
+                        : eligibility.missing.length
+                          ? 'More evidence is required before the next stage.'
+                          : 'Your current role can review evidence; commercial management access is required to advance.'
+                      : 'The recorded pipeline is complete; ongoing reviews remain separate.'}
+                  </p>
+                  {!!eligibility.missing.length && (
+                    <>
+                      <h4>Required for {eligibility.nextStage}</h4>
+                      <ul>
+                        {eligibility.missing.map((reason) => (
+                          <li key={reason}>{reason}</li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                </>
+              )}
+            </section>
             {canWrite &&
               nextStage &&
               (!institutionalSchedulingPaused(selected) ||
@@ -302,21 +379,10 @@ export function CommercialWorkspace() {
               selected.contactPermission !== 'Do not contact' && (
                 <form onSubmit={(event) => void advance(event)}>
                   <h3>Move to {nextStage}</h3>
-                  {commercialStages.indexOf(nextStage) >=
-                    commercialStages.indexOf('Proposal Submitted') && (
-                    <label>
-                      Existing sales opportunity ID
-                      <input
-                        value={opportunityId}
-                        onChange={(event) =>
-                          setOpportunityId(event.target.value)
-                        }
-                        required
-                        maxLength={36}
-                        autoComplete="off"
-                      />
-                    </label>
-                  )}
+                  <p>
+                    Uses the inquiry’s stored sales opportunity. Link or review
+                    it in Follow-up and delivery below.
+                  </p>{' '}
                   <label htmlFor="commercial-evidence">
                     Evidence or reference supporting this stage
                   </label>
@@ -334,7 +400,12 @@ export function CommercialWorkspace() {
                     private documents or student information. Stage changes are
                     recorded with your staff identity.
                   </p>
-                  <button type="submit" disabled={busy || !evidence.trim()}>
+                  <button
+                    type="submit"
+                    disabled={
+                      busy || !evidence.trim() || !eligibility?.canAdvance
+                    }
+                  >
                     {busy ? 'Saving…' : `Record ${nextStage}`}
                   </button>
                 </form>

@@ -6,6 +6,7 @@ import {
   commercialMember,
   listCommercial,
   updateCommercial,
+  getCommercialEligibility,
 } from './lib/commercial-store.mts'
 import {
   modeAvailable,
@@ -64,6 +65,17 @@ export default async function commercial(req: Request, context?: Context) {
     const user = await getUser()
     requireValue(user, 'Sign in to access Emerson CRM.', 401)
     const member = await commercialMember(user.id)
+    if (path === '/api/commercial/eligibility') {
+      requireValue(req.method === 'GET', 'Method not allowed.', 405)
+      return Response.json(
+        await getCommercialEligibility(
+          member,
+          new URL(req.url).searchParams.get('leadId') || '',
+          env('COMMERCIAL_MODE') === 'sandbox',
+        ),
+        { headers },
+      )
+    }
     if (path === '/api/commercial/pipeline') {
       requireValue(req.method === 'GET', 'Method not allowed.', 405)
       return Response.json(await listCommercial(member), { headers })
@@ -116,6 +128,7 @@ export const config: Config = {
   path: [
     '/api/commercial/intake',
     '/api/commercial/pipeline',
+    '/api/commercial/eligibility',
     '/api/commercial/stage',
   ],
 }

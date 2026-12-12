@@ -50,7 +50,10 @@ export function CommercialLifecyclePanel({
     [title, setTitle] = useState(''),
     [due, setDue] = useState(''),
     [opportunity, setOpportunity] = useState(''),
-    [evidence, setEvidence] = useState('')
+    [evidence, setEvidence] = useState(''),
+    [confirmedNeed, setConfirmedNeed] = useState(''),
+    [buyerRole, setBuyerRole] = useState(''),
+    [qualificationEvidence, setQualificationEvidence] = useState('')
   const load = useCallback(async () => {
     try {
       const result = await call(`details?leadId=${encodeURIComponent(leadId)}`)
@@ -197,7 +200,7 @@ export function CommercialLifecyclePanel({
                 }}
               >
                 <label>
-                  Existing approved sales opportunity
+                  Existing sales opportunity
                   <input
                     value={opportunity}
                     maxLength={36}
@@ -205,7 +208,71 @@ export function CommercialLifecyclePanel({
                     onChange={(e) => setOpportunity(e.target.value)}
                   />
                 </label>
+                <button
+                  type="button"
+                  disabled={!opportunity}
+                  onClick={() =>
+                    void mutate('link-opportunity', {
+                      opportunityId: opportunity,
+                    })
+                  }
+                >
+                  Link sales opportunity
+                </button>
                 <button type="submit">Link approved proposal</button>
+                <p>
+                  Use the same stored opportunity throughout this inquiry.
+                  Linking does not approve a stage or send a proposal.
+                </p>
+              </form>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  void mutate('qualification-review', {
+                    opportunityId: details.lead.opportunityId,
+                    confirmedNeed,
+                    buyerRole,
+                    evidence: qualificationEvidence,
+                  })
+                }}
+              >
+                <h4>Prequalification review</h4>
+                <p>
+                  Record actual evidence of need and a plausible buyer role.
+                  Formal S5 discovery approval remains separate. Add the
+                  verified business source to the linked opportunity first.
+                </p>
+                <label>
+                  Confirmed need
+                  <textarea
+                    required
+                    maxLength={1000}
+                    value={confirmedNeed}
+                    onChange={(e) => setConfirmedNeed(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Buyer role and basis
+                  <input
+                    required
+                    maxLength={300}
+                    value={buyerRole}
+                    onChange={(e) => setBuyerRole(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Qualification evidence URL
+                  <input
+                    required
+                    type="url"
+                    maxLength={1000}
+                    value={qualificationEvidence}
+                    onChange={(e) => setQualificationEvidence(e.target.value)}
+                  />
+                </label>
+                <button type="submit" disabled={!details.lead.opportunityId}>
+                  Record prequalification review
+                </button>
               </form>
               <label>
                 Completion or request evidence

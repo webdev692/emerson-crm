@@ -75,3 +75,20 @@ export const canWriteCommercial = (member: {
   member.active &&
   (member.role === 'owner' ||
     (member.role === 'manager' && member.commercial === true))
+
+export type CommercialEligibility = {
+  currentStage: string
+  nextStage: CommercialStage | null
+  canAdvance: boolean
+  hasLinkedOpportunity: boolean
+  currentEvidenceValid: boolean
+  newCommitmentHold: string | null
+  holds: string[]
+  missing: string[]
+  requirements: Array<{
+    stage: CommercialStage
+    met: boolean
+    missing: string[]
+  }>
+  mode: string
+}
