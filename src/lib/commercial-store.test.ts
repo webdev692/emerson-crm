@@ -30,6 +30,7 @@ vi.mock('../../db/schema', () =>
         ...[
           'id',
           'idempotencyKey',
+          'leadId',
           'payloadHash',
           'key',
           'windowStarted',
@@ -298,8 +299,55 @@ it('rechecks revoked membership and requires commercial permission', async () =>
     status: 403,
   })
 })
+function seedEarlySalesEvidence(lead: Row) {
+  const opportunityId = '40000000-0000-4000-8000-000000000001'
+  const sourceEvidence = 'https://evidence.example.invalid/source'
+  lead.opportunityId = opportunityId
+  fixture.rows.records.push({
+    id: opportunityId,
+    kind: 'opportunity',
+    access: 'record',
+    ownerId: owner.id,
+    data: {
+      email: lead.email,
+      stage: 'S1',
+      sourceEvidence,
+      sourceCategory: 'Verified business website',
+    },
+  })
+  for (const [index, activityType] of [
+    'Contact',
+    'Client initiated contact',
+  ].entries())
+    fixture.rows.records.push({
+      id: 'synthetic-activity-' + index,
+      kind: 'activity',
+      access: 'record',
+      ownerId: owner.id,
+      parentId: opportunityId,
+      data: {
+        activityType,
+        contactEvent: true,
+        occurredAt: '2026-01-01T12:00:00.000Z',
+        evidence: 'https://evidence.example.invalid/contact',
+      },
+    })
+  fixture.rows.commercialLifecycleEvents.push({
+    leadId: lead.id,
+    kind: 'qualification-reviewed',
+    payload: {
+      opportunityId,
+      sourceEvidence,
+      sourceCategory: 'Verified business website',
+      confirmedNeed: 'Synthetic service need',
+      buyerRole: 'Synthetic budget owner',
+      evidence: 'https://evidence.example.invalid/qualification',
+    },
+  })
+}
 it('records sequential stage evidence and rejects stale revision and stage skipping', async () => {
   await captureCommercial(sample())
+  seedEarlySalesEvidence(fixture.rows.commercialLeads[0])
   const id = String(fixture.rows.commercialLeads[0].id)
   const input = parseStage({
     id,
@@ -426,6 +474,7 @@ it.each([
     await captureCommercial(sample())
     const lead = fixture.rows.commercialLeads[0]
     Object.assign(lead, identity)
+    seedEarlySalesEvidence(lead)
     const id = String(lead.id)
     for (const [index, stage] of [
       'Qualified Lead',
