@@ -122,10 +122,15 @@ export default async function lifecycle(req: Request, context?: Context) {
           ),
           { headers },
         )
-      if (path === '/api/commercial/report')
+      if (path === '/api/commercial/report') {
+        requireValue(
+          !url.search,
+          'This report does not accept period or query filters.',
+        )
         return Response.json(await commercialLifecycleReport(user.id), {
           headers,
         })
+      }
       if (path === '/api/commercial/newsletter-review')
         return Response.json(await newsletterReview(user.id), { headers })
     }

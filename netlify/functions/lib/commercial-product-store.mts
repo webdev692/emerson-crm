@@ -40,6 +40,10 @@ import type {
 } from './commercial-product-stripe.mts'
 
 import { requireLicenseAccess } from './commercial-license-policy.mts'
+import {
+  requireProductReviewBinding,
+  requireProductReleaseReview,
+} from './commercial-product-review.mts'
 
 type Version = typeof versions.$inferSelect
 const locked = async <T,>(run: (tx: CommercialTx) => Promise<T>) =>
@@ -57,6 +61,7 @@ async function productOwner(tx: CommercialTx, id: string) {
   return actor
 }
 function currentProductOffer(version: Version) {
+  requireProductReleaseReview(version)
   const offer = getInquiryOffer(
     registry as CommercialOfferRegistry,
     version.productId,
@@ -164,6 +169,7 @@ export async function registerProductVersion(
     !value.metadata.includedAssetOfferIds.includes(value.productId),
     'A package cannot include itself.',
   )
+  requireProductReviewBinding(value)
   return locked(async (tx) => {
     await productOwner(tx, actorId)
     const [prior] = await tx

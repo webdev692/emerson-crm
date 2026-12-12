@@ -11,7 +11,7 @@ import {
   it,
   vi,
 } from 'vitest'
-import { createHmac, randomBytes, randomUUID } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import {
   createServer,
@@ -1503,11 +1503,9 @@ describe.skipIf(!enabled)(
       ).toHaveLength(1)
     })
     it('reconciles partial payments, refunds, fees, costs and internal transfers without inflating external receipts', async () => {
-      const refs = await closedWonOrder()
-      expect(
-        (await webhook(paymentEvent(refs.orderId, { amountMinor: 19900 })))
-          .status,
-      ).toBe(200)
+      const refs = await closedWonOrder(),
+        firstPayment = paymentEvent(refs.orderId, { amountMinor: 19900 })
+      expect((await webhook(firstPayment)).status).toBe(200)
       expect((await leadRows())[0].paymentStatus).toBe('sandbox-partial')
       expect(
         (await webhook(paymentEvent(refs.orderId, { amountMinor: 20000 })))
@@ -1524,8 +1522,17 @@ describe.skipIf(!enabled)(
         ['internal-transfer', 10000],
       ] as const)
         expect(
-          (await webhook(paymentEvent(refs.orderId, { kind, amountMinor })))
-            .status,
+          (
+            await webhook(
+              paymentEvent(refs.orderId, {
+                kind,
+                amountMinor,
+                ...(kind === 'refund'
+                  ? { referenceTransactionId: firstPayment.transactionId }
+                  : {}),
+              }),
+            )
+          ).status,
         ).toBe(200)
       const report = await (await api('report')).json()
       expect(report.totals[0]).toMatchObject({
@@ -1540,7 +1547,11 @@ describe.skipIf(!enabled)(
       expect(
         (
           await webhook(
-            paymentEvent(refs.orderId, { kind: 'refund', amountMinor: 34901 }),
+            paymentEvent(refs.orderId, {
+              kind: 'refund',
+              amountMinor: 34901,
+              referenceTransactionId: firstPayment.transactionId,
+            }),
           )
         ).status,
       ).toBe(409)
@@ -1733,8 +1744,9 @@ describe.skipIf(!enabled)(
       ).toHaveLength(1)
     })
     it('reports current refund and approval holds without rewriting a historical stage', async () => {
-      const refs = await closedWonOrder()
-      expect((await webhook(paymentEvent(refs.orderId))).status).toBe(200)
+      const refs = await closedWonOrder(),
+        payment = paymentEvent(refs.orderId)
+      expect((await webhook(payment)).status).toBe(200)
       expect(
         (await advance('Payment Collected', refs.opportunityId)).status,
       ).toBe(200)
@@ -1742,7 +1754,11 @@ describe.skipIf(!enabled)(
       expect(
         (
           await webhook(
-            paymentEvent(refs.orderId, { kind: 'refund', amountMinor: 100 }),
+            paymentEvent(refs.orderId, {
+              kind: 'refund',
+              amountMinor: 100,
+              referenceTransactionId: payment.transactionId,
+            }),
           )
         ).status,
       ).toBe(200)
@@ -1838,6 +1854,208 @@ describe.skipIf(!enabled)(
       expect(before.stage).toBe('Closed Won')
       expect((await leadRows())[0].stage).toBe('Payment Collected')
     })
+    it('rejects pending, invalid IDs, blank amounts and unsupported periods without reserving payment identities', async () => {
+      const refs = await closedWonOrder(),
+        payment = paymentEvent(refs.orderId)
+      for (const bad of [
+        { kind: 'pending' },
+        { kind: ['payment'] },
+        { orderId: '-'.repeat(36) },
+        { transactionId: 'invented' },
+        { amountMinor: '' },
+        { amountMinor: null },
+        { amountMinor: undefined },
+        { amountMinor: '100' },
+        { amountMinor: 0 },
+        { period: '2027-13' },
+        { period: '2027-01' },
+        { settledAt: '2027-01-01' },
+      ])
+        expect((await webhook({ ...payment, ...bad })).status).toBe(400)
+      expect(
+        (await webhook({ ...payment, orderId: randomUUID() })).status,
+      ).toBe(404)
+      expect(
+        await local.db.select().from(schema.commercialLedger),
+      ).toHaveLength(0)
+      expect((await webhook(payment)).status).toBe(200)
+      expect(
+        (await webhook({ ...payment, providerEventId: 'test_' + randomUUID() }))
+          .status,
+      ).toBe(200)
+      expect(
+        (
+          await webhook({
+            ...payment,
+            providerEventId: 'test_' + randomUUID(),
+            amountMinor: 100,
+          })
+        ).status,
+      ).toBe(409)
+      for (const period of ['2027-13', '2027-01']) {
+        expect((await api('report?period=' + period)).status).toBe(400)
+        expect(
+          (await api('sandbox/order', { ...refs.orderInput, period })).status,
+        ).toBe(400)
+      }
+      expect(
+        await local.db.select().from(schema.commercialLedger),
+      ).toHaveLength(1)
+      expect((await (await api('report')).json()).totals[0]).toMatchObject({
+        grossExternalReceiptsMinor: 39900,
+        externalPaymentCount: 1,
+      })
+      await local.db
+        .update(schema.commercialLeads)
+        .set({ offerId: 'T-UNKNOWN-01' })
+        .where(eq(schema.commercialLeads.id, refs.leadId))
+      expect(
+        (
+          await api('sandbox/order', {
+            ...refs.orderInput,
+            idempotencyKey: randomUUID(),
+          })
+        ).status,
+      ).toBe(409)
+      expect(
+        await local.db.select().from(schema.commercialOrders),
+      ).toHaveLength(1)
+    })
+    it('binds refunds to a settled original installment and caps concurrent partial refunds', async () => {
+      const refs = await closedWonOrder(),
+        first = paymentEvent(refs.orderId, { amountMinor: 19900 }),
+        second = paymentEvent(refs.orderId, { amountMinor: 20000 })
+      const refund = (
+        amountMinor: number,
+        referenceTransactionId = first.transactionId,
+      ) =>
+        paymentEvent(refs.orderId, {
+          kind: 'refund',
+          amountMinor,
+          referenceTransactionId,
+        })
+      expect((await webhook(refund(100))).status).toBe(409)
+      expect((await webhook(first)).status).toBe(200)
+      expect((await webhook(second)).status).toBe(200)
+      expect(
+        (
+          await webhook(
+            paymentEvent(refs.orderId, { kind: 'refund', amountMinor: 100 }),
+          )
+        ).status,
+      ).toBe(400)
+      expect((await webhook(refund(100, 'test_missing'))).status).toBe(409)
+      expect((await webhook({ ...refund(100), currency: 'EUR' })).status).toBe(
+        409,
+      )
+      expect(
+        (await webhook({ ...refund(100), transactionId: first.transactionId }))
+          .status,
+      ).toBe(400)
+      const [order] = await local.db.select().from(schema.commercialOrders)
+      const [foreign] = await local.db
+        .insert(schema.commercialOrders)
+        .values({
+          ...order,
+          id: randomUUID(),
+          proposalRevision: 2,
+          idempotencyKey: randomUUID(),
+          invoiceReference: 'test_other_' + randomUUID(),
+          contractingEntityKey: 'test_other_seller',
+        })
+        .returning()
+      const foreignPayment = paymentEvent(foreign.id)
+      expect((await webhook(foreignPayment)).status).toBe(200)
+      expect(
+        (await webhook(refund(100, foreignPayment.transactionId))).status,
+      ).toBe(409)
+      expect((await webhook(refund(5000))).status).toBe(200)
+      const concurrent = await Promise.all([
+        webhook(refund(10000)),
+        webhook(refund(10000)),
+      ])
+      expect(concurrent.map((r) => r.status).sort()).toEqual([200, 409])
+      expect((await webhook(refund(4901))).status).toBe(409)
+      expect((await webhook(refund(4900))).status).toBe(200)
+      expect((await webhook(refund(1))).status).toBe(409)
+      expect((await webhook(refund(20000, second.transactionId))).status).toBe(
+        200,
+      )
+      expect((await webhook(refund(1, second.transactionId))).status).toBe(409)
+      const rows = (
+        await local.db.select().from(schema.commercialLedger)
+      ).filter((r) => r.orderId === refs.orderId)
+      expect(
+        rows
+          .filter((r) => r.kind === 'refund')
+          .reduce((n, r) => n + r.amountMinor, 0),
+      ).toBe(39900)
+      expect(
+        rows
+          .filter((r) => r.kind === 'refund')
+          .every((r) => typeof r.details.referenceTransactionId === 'string'),
+      ).toBe(true)
+    })
+    it('preserves ambiguous legacy refunds and duplicate receipts while holding new refunds for reconciliation', async () => {
+      const refs = await closedWonOrder(),
+        payment = paymentEvent(refs.orderId)
+      expect((await webhook(payment)).status).toBe(200)
+      const raw = paymentEvent(refs.orderId, {
+        kind: 'refund',
+        amountMinor: 100,
+      })
+      const { mode, reference, ...legacy } = raw
+      const value = { ...legacy, details: { reference, mode } }
+      const payloadHash = createHash('sha256')
+        .update(JSON.stringify({ ...value, providerEventId: undefined }))
+        .digest('hex')
+      const [before] = await local.db
+        .insert(schema.commercialLedger)
+        .values({ ...value, payloadHash })
+        .returning()
+      expect((await webhook(raw)).status).toBe(200)
+      const denied = await webhook(
+        paymentEvent(refs.orderId, {
+          kind: 'refund',
+          amountMinor: 100,
+          referenceTransactionId: payment.transactionId,
+        }),
+      )
+      expect(denied.status).toBe(409)
+      expect(await denied.text()).toContain('Legacy refund allocation')
+      expect(
+        (await local.db.select().from(schema.commercialLedger)).find(
+          (r) => r.id === before.id,
+        ),
+      ).toEqual(before)
+      expect((await (await api('report')).json()).totals[0]).toMatchObject({
+        grossExternalReceiptsMinor: 39900,
+        refundsMinor: 100,
+        netExternalReceiptsMinor: 39800,
+      })
+    })
+    it('reports every confirmed split payment beyond row 204 without claiming monthly or earned cash', async () => {
+      const refs = await closedWonOrder()
+      for (let index = 0; index < 205; index++)
+        expect(
+          (await webhook(paymentEvent(refs.orderId, { amountMinor: 100 })))
+            .status,
+        ).toBe(200)
+      expect(
+        (await webhook(paymentEvent(refs.orderId, { amountMinor: 19400 })))
+          .status,
+      ).toBe(200)
+      const report = await (await api('report')).json()
+      expect(report.totals[0]).toMatchObject({
+        grossExternalReceiptsMinor: 39900,
+        externalPaymentCount: 206,
+        recognizedExternalRevenueMinor: null,
+      })
+      expect(
+        await local.db.select().from(schema.commercialLedger),
+      ).toHaveLength(206)
+    }, 120000)
+
     it('replays the additive migration and enforces database immutability and public access denial', async () => {
       const refs = await closedWonOrder()
       expect((await webhook(paymentEvent(refs.orderId))).status).toBe(200)

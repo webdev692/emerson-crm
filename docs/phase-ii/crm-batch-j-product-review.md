@@ -1,0 +1,13 @@
+# Batch J exact-version product review
+
+Development only. Original Batch F packages and their version 0.9.0 checksums remain unchanged and unavailable for distribution. A corrected product requires a new immutable version. These controls record review evidence; they do not perform rights, native spreadsheet, assistive-technology or adult usability review.
+
+Private product metadata may include an explicit review bound to product ID, version, asset SHA-256 and source-registry SHA-256. The review records owner, rights, accessibility, quality and identity decisions and a credential-free HTTPS evidence reference. Missing decisions withhold release. Darin's separate approval and evidence are required for his brand, F-D-01, E-LIC-01 itself and packages listing F-D-01. Omitting a component from the organizational kit cannot bypass his approval.
+
+Registration still accepts private unreviewed drafts, but any supplied review must match the exact version. Registration is immutable. Release, checkout, free delivery, entitlement claims and downloads recheck current source eligibility and exact-version review. Historical versions without this review fail closed without rewriting their rows, payments or entitlements. Existing capability/version, source hold, expiry, refund and revocation checks remain authoritative. E-LIC-01 remains one parent transaction; no component price or independent license is created. Approved free resources still require no purchase, email or newsletter enrollment.
+
+`ProductReleaseReview` extends the existing JSON metadata type only. No SQL column, index, constraint, grant, RLS policy or physical schema changes; no migration is required for this TypeScript-only contract. Original immutable rows are not backfilled. A later revision must carry fresh exact-version review and a distinct release decision.
+
+Product reports reject nonempty payloads and query filters rather than silently returning all-time totals for an unsupported month. Product reports are synthetic test-mode reconciliation, not a monthly bank/accounting ledger. Actual collection timing, fees, seller onboarding, provider testing and hosted access/storage verification remain separate release prerequisites.
+
+Verification covers missing approvals, changed version/hash/source bindings, Darin and kit omission, strict evidence URLs, actual HTTP/SQL release denial and unsupported reporting periods. All fixtures are synthetic; no live/provider request or actual product upload is authorized. The final clean-revision combined manifest records authoritative counts and artifact fingerprints. No new I/J deployment is made.

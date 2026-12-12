@@ -95,6 +95,7 @@ export function parseSandboxEvent(value: unknown): LedgerEntry {
         'amountMinor',
         'currency',
         'reference',
+        'referenceTransactionId',
       ].includes(k),
     ),
     'Unexpected sandbox event field.',
@@ -113,6 +114,14 @@ export function parseSandboxEvent(value: unknown): LedgerEntry {
         /^test_[A-Za-z0-9_-]{1,80}$/.test(value[key] as string),
       'Synthetic transaction identity required.',
     )
+  requireValue(
+    value.referenceTransactionId === undefined ||
+      (value.kind === 'refund' &&
+        typeof value.referenceTransactionId === 'string' &&
+        /^test_[A-Za-z0-9_-]{1,80}$/.test(value.referenceTransactionId) &&
+        value.referenceTransactionId !== value.transactionId),
+    'Only refunds may reference a different synthetic original payment.',
+  )
   requireValue(
     Number.isSafeInteger(value.amountMinor) &&
       Number(value.amountMinor) >= 0 &&
@@ -139,6 +148,9 @@ export function parseSandboxEvent(value: unknown): LedgerEntry {
     details: {
       reference: cleanText(value.reference, 160, true),
       mode: 'synthetic-sandbox',
+      ...(value.referenceTransactionId === undefined
+        ? {}
+        : { referenceTransactionId: value.referenceTransactionId }),
     },
   }
 }
@@ -435,12 +447,47 @@ export async function recordSandboxEvent(event: LedgerEntry) {
         409,
       )
     }
-    if (event.kind === 'refund')
+    if (event.kind === 'refund') {
+      const reference = event.details.referenceTransactionId
       requireValue(
-        event.amountMinor <= received,
-        'Refund exceeds received payment.',
+        typeof reference === 'string',
+        'New refunds require the exact original payment transaction.',
+      )
+      const original = all.find((row) => row.transactionId === reference)
+      requireValue(
+        original &&
+          original.kind === 'payment' &&
+          original.orderId === order.id &&
+          original.currency === event.currency,
+        'Refund must reference a confirmed payment on this order and currency.',
         409,
       )
+      // Historical rows remain immutable. An unallocated legacy refund cannot
+      // safely identify which installment retains a refundable balance.
+      const refunds = rows.filter((row) => row.kind === 'refund')
+      requireValue(
+        refunds.every((row) =>
+          rows.some(
+            (payment) =>
+              payment.kind === 'payment' &&
+              payment.transactionId === row.details.referenceTransactionId &&
+              payment.currency === row.currency,
+          ),
+        ),
+        'Legacy refund allocation requires reviewed reconciliation before another refund.',
+        409,
+      )
+      const refunded = refunds
+        .filter((row) => row.details.referenceTransactionId === reference)
+        .reduce((total, row) => total + row.amountMinor, 0)
+      requireValue(
+        Number.isSafeInteger(refunded) &&
+          event.amountMinor <= original.amountMinor - refunded &&
+          event.amountMinor <= received,
+        'Refund exceeds the remaining original payment or order balance.',
+        409,
+      )
+    }
     const [row] = await tx
       .insert(commercialLedger)
       .values({ ...event, payloadHash })

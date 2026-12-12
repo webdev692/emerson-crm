@@ -406,6 +406,20 @@ export const commercialLedger = pgTable('crm_commercial_ledger', {
 }).enableRLS()
 
 // Private digital delivery: immutable versions and evidence; no student/HR joins.
+export type ProductReleaseReview = {
+  productId: string
+  version: string
+  sha256: string
+  sourceRegistrySha256: string
+  ownerApproved: boolean
+  rightsApproved: boolean
+  accessibilityApproved: boolean
+  qualityApproved: boolean
+  identityApproved: boolean
+  evidence: string
+  darinApproved: boolean
+  darinEvidence: string | null
+}
 export type ProductAssetMetadata = {
   sourceRegistrySha256: string
   sourceStatus: 'owner_review_draft' | 'approved'
@@ -419,6 +433,7 @@ export type ProductAssetMetadata = {
   mimeType: string
   includedAssetOfferIds: string[]
   standaloneComponentLicenseGranted: false
+  review?: ProductReleaseReview
 }
 export const commercialProductVersions = pgTable(
   'crm_product_versions',

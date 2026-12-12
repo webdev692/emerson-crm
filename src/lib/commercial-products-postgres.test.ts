@@ -292,7 +292,11 @@ function offer(productId = 'T-PAID-01', free = false) {
     flagship: false,
   }
 }
-function metadata(approved = true) {
+function metadata(
+  approved = true,
+  productId = 'T-PAID-01',
+  included: string[] = [],
+) {
   return {
     sourceRegistrySha256: 'b'.repeat(64),
     sourceStatus: approved ? 'approved' : 'owner_review_draft',
@@ -306,6 +310,23 @@ function metadata(approved = true) {
     mimeType: 'application/pdf',
     includedAssetOfferIds: [],
     standaloneComponentLicenseGranted: false,
+    review: {
+      productId,
+      version: '1.0.0',
+      sha256: productHash(bytes),
+      sourceRegistrySha256: 'b'.repeat(64),
+      ownerApproved: approved,
+      rightsApproved: approved,
+      accessibilityApproved: approved,
+      qualityApproved: approved,
+      identityApproved: approved,
+      evidence: 'https://review.example.invalid/synthetic-exact-version',
+      darinApproved: included.includes('F-D-01') || productId === 'E-LIC-01',
+      darinEvidence:
+        included.includes('F-D-01') || productId === 'E-LIC-01'
+          ? 'https://review.example.invalid/synthetic-darin'
+          : null,
+    },
   }
 }
 async function version(
@@ -319,7 +340,7 @@ async function version(
     title: 'Synthetic approved resource',
     ownerBrand: 'TEE',
     metadata: {
-      ...metadata(options.approved !== false),
+      ...metadata(options.approved !== false, productId, options.included),
       includedAssetOfferIds: options.included || [],
     },
   }
@@ -529,7 +550,7 @@ describe.skipIf(!enabled)(
       ).toBe(404)
       user = { id: otherId }
       expect(
-        (await staff('versions', { ...draft.request, productId: 'T-OTHER-01' }))
+        (await staff('versions', { ...draft.request, title: 'Other draft' }))
           .status,
       ).toBe(403)
       user = null
@@ -538,6 +559,77 @@ describe.skipIf(!enabled)(
         await local.db.select().from(schema.commercialProductOrders),
       ).toHaveLength(0)
       expect(providerCalls).toBe(0)
+    })
+    it('requires quality review for legacy drafts and blocks copied approval on a revised version', async () => {
+      fixture.registry.offers.push(offer('T-PAID-01'))
+      const request = {
+        productId: 'T-PAID-01',
+        version: '1.0.0',
+        ownerBrand: 'TEE',
+        title: 'Synthetic missing review',
+        metadata: metadata(),
+      }
+      delete (request.metadata as schema.ProductAssetMetadata).review
+      const registered = await staff('versions', request)
+      expect(registered.status).toBe(200)
+      const { id } = await registered.json()
+      expect(
+        (
+          await staff('release', {
+            versionId: id,
+            decision: 'approved',
+            evidence: 'https://review.example.invalid/synthetic',
+            idempotencyKey: randomUUID(),
+          })
+        ).status,
+      ).toBe(404)
+      expect(
+        (
+          await staff('versions', {
+            ...request,
+            version: '1.0.1',
+            metadata: metadata(),
+          })
+        ).status,
+      ).toBe(409)
+      expect(
+        await local.db.select().from(schema.commercialProductReleases),
+      ).toHaveLength(0)
+      expect(providerCalls).toBe(0)
+    })
+    it('keeps a bundled Darin asset unavailable until his separate version-bound approval is recorded', async () => {
+      fixture.registry.offers.push(offer('E-LIC-01'))
+      const data = metadata(true, 'E-LIC-01')
+      data.review.darinApproved = false
+      data.review.darinEvidence = null
+      const registered = await staff('versions', {
+        productId: 'E-LIC-01',
+        version: '1.0.0',
+        ownerBrand: 'TEE',
+        title: 'Synthetic organizational kit',
+        metadata: { ...data, includedAssetOfferIds: [] },
+      })
+      expect(registered.status).toBe(200)
+      const { id } = await registered.json()
+      expect(
+        (
+          await staff('release', {
+            versionId: id,
+            decision: 'approved',
+            evidence: 'https://review.example.invalid/synthetic',
+            idempotencyKey: randomUUID(),
+          })
+        ).status,
+      ).toBe(404)
+      expect(
+        await local.db.select().from(schema.commercialProductOrders),
+      ).toHaveLength(0)
+    })
+    it('rejects unsupported product reporting periods instead of returning unlabeled all-time totals', async () => {
+      for (const period of ['2027-13', '2027-01'])
+        expect((await staff('report', { period })).status).toBe(400)
+      expect((await staff('report?period=2027-01', {})).status).toBe(400)
+      expect((await staff('report', {})).status).toBe(200)
     })
     it('serves an approved free resource through the actual proxy without email, purchase or newsletter', async () => {
       await version('T-FREE-01', { free: true })

@@ -10,7 +10,10 @@ import {
   privateProductStorage,
   type ProductStorage,
 } from './lib/commercial-product-storage.mts'
-import { productMaximumBytes } from './lib/commercial-product-protocol.mts'
+import {
+  productMaximumBytes,
+  productFields,
+} from './lib/commercial-product-protocol.mts'
 import {
   registerProductVersion,
   uploadProductVersion,
@@ -219,8 +222,14 @@ export function createCommercialProductHandler(
           ),
           { headers },
         )
-      if (path === '/api/commercial/products/report')
+      if (path === '/api/commercial/products/report') {
+        productFields(await readJson(request), [])
+        requireValue(
+          url.search === '',
+          'Product report filters are not supported.',
+        )
         return Response.json(await productPaymentReport(user.id), { headers })
+      }
       requireValue(false, 'Unknown product route.', 404)
     } catch (error) {
       const status =

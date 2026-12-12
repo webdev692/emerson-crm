@@ -227,6 +227,20 @@ async function paidLicense() {
         mimeType: 'application/pdf',
         includedAssetOfferIds: [],
         standaloneComponentLicenseGranted: false,
+        review: {
+          productId: canonical.id,
+          version: '1.0.0',
+          sha256: productHash(bytes),
+          sourceRegistrySha256: 'b'.repeat(64),
+          ownerApproved: true,
+          rightsApproved: true,
+          accessibilityApproved: true,
+          qualityApproved: true,
+          identityApproved: true,
+          evidence: 'https://evidence.example.invalid/synthetic-exact-version',
+          darinApproved: false,
+          darinEvidence: null,
+        },
       },
     })
     .returning()
@@ -1167,15 +1181,13 @@ describe.skipIf(process.env.CRM_SCALABLE_POSTGRES_TEST !== '1')(
         statementHash: 'f'.repeat(64),
       }
       expect((await staff('finance-record', input)).status).toBe(200)
-      await local.db
-        .insert(schema.commercialProductEvents)
-        .values({
-          orderId: value.order.id,
-          kind: 'refund',
-          amountMinor: 400,
-          payloadHash: 'a'.repeat(64),
-          details: { grossPaidMinor: 1000 },
-        })
+      await local.db.insert(schema.commercialProductEvents).values({
+        orderId: value.order.id,
+        kind: 'refund',
+        amountMinor: 400,
+        payloadHash: 'a'.repeat(64),
+        details: { grossPaidMinor: 1000 },
+      })
       const report = await (await staff('finance-report')).json()
       expect(report.currencies[0]).toMatchObject({
         grossExternalReceiptsMinor: 1000,

@@ -2,7 +2,11 @@ import { getUser } from '@netlify/identity'
 import { recordFinance, financeReport } from './lib/commercial-finance.mts'
 import type { Config, Context } from '@netlify/functions'
 import { previewDatabaseAllowed } from './lib/preview-database-gate.mts'
-import { readJson, requireValue } from './lib/commercial-protocol.mts'
+import {
+  readJson,
+  requireValue,
+  plainObject,
+} from './lib/commercial-protocol.mts'
 import {
   privateProductStorage,
   type ProductStorage,
@@ -61,6 +65,19 @@ export function createCommercialReconciliationHandler(
       const body = await readJson(request),
         scope =
           deploy.id || (deploy.context === 'dev' ? 'local-development' : '')
+      if (
+        [
+          '/api/commercial/reconciliation/finance-report',
+          '/api/commercial/reconciliation/report',
+          '/api/commercial/reconciliation/sponsor-report',
+        ].includes(url.pathname)
+      ) {
+        plainObject(body)
+        requireValue(
+          Object.keys(body).length === 0,
+          'This report requires an empty body; period filters are not supported.',
+        )
+      }
       let result: unknown
       switch (url.pathname) {
         case '/api/commercial/reconciliation/finance-record':

@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import type { ProductAssetMetadata } from '../../../db/schema'
 import { cleanText, plainObject, requireValue } from './commercial-protocol.mts'
+import { parseProductReleaseReview } from './commercial-product-review.mts'
 export const productMaximumBytes = 4 * 1024 * 1024
 export const productMimeTypes = [
   'application/pdf',
@@ -83,6 +84,7 @@ export function parseProductMetadata(value: unknown): ProductAssetMetadata {
     'mimeType',
     'includedAssetOfferIds',
     'standaloneComponentLicenseGranted',
+    'review',
   ])
   requireValue(
     typeof value.sourceRegistrySha256 === 'string' &&
@@ -138,6 +140,7 @@ export function parseProductMetadata(value: unknown): ProductAssetMetadata {
     filename.toLowerCase().endsWith(extensions[String(value.mimeType)]),
     'Attachment extension must match its approved type.',
   )
+  if ('review' in value) parseProductReleaseReview(value.review)
   return { ...value, filename } as ProductAssetMetadata
 }
 export function verifyProductBytes(
