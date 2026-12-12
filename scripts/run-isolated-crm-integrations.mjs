@@ -47,6 +47,7 @@ const env = {
   CRM_EDUCATION_CONSUMER_POSTGRES: '1',
   CRM_WEBSITE_INTAKE_POSTGRES_TEST: '1',
   CRM_COMMERCIAL_POSTGRES_TEST: '1',
+  CRM_PRODUCTS_POSTGRES_TEST: '1',
   CRM_EDUCATION_LIVE_TEST: '0',
   CRM_EDUCATION_LIVE_RECEIVER_APPROVED: '0',
 }
@@ -67,6 +68,7 @@ const suites = [
   'education-consumer-guard.postgres',
   'website-intake-postgres',
   'commercial-postgres',
+  'commercial-products-postgres',
 ].filter((name) => existsSync(join(root, `src/lib/${name}.test.ts`)))
 const requested = process.argv.slice(2)
 if (requested.some((name) => !suites.includes(name)))
@@ -99,6 +101,7 @@ function sourceManifest() {
   for (const file of [
     'commercial-server.mjs',
     'commercial-newsletter-server.mjs',
+    'commercial-products-server.mjs',
     'commercial-offer-registry.mjs',
     'commercial-offer-registry.json',
   ]) {

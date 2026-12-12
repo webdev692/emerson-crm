@@ -404,3 +404,165 @@ export const commercialLedger = pgTable('crm_commercial_ledger', {
     .defaultNow()
     .notNull(),
 }).enableRLS()
+
+// Private digital delivery: immutable versions and evidence; no student/HR joins.
+export type ProductAssetMetadata = {
+  sourceRegistrySha256: string
+  sourceStatus: 'owner_review_draft' | 'approved'
+  publicApproved: boolean
+  downloadApproved: boolean
+  liveCheckoutEnabled: false
+  internalOnly: boolean
+  filename: string
+  sha256: string
+  bytes: number
+  mimeType: string
+  includedAssetOfferIds: string[]
+  standaloneComponentLicenseGranted: false
+}
+export const commercialProductVersions = pgTable(
+  'crm_product_versions',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    productId: text('product_id').notNull(),
+    version: text().notNull(),
+    title: text().notNull(),
+    ownerBrand: text('owner_brand').notNull(),
+    metadata: jsonb().$type<ProductAssetMetadata>().notNull(),
+    storageScope: text('storage_scope').notNull(),
+    registeredBy: uuid('registered_by')
+      .notNull()
+      .references(() => members.id),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [uniqueIndex('crm_product_version_unique').on(t.productId, t.version)],
+).enableRLS()
+export const commercialProductReleases = pgTable(
+  'crm_product_releases',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    versionId: uuid('version_id')
+      .notNull()
+      .references(() => commercialProductVersions.id),
+    revision: integer().notNull(),
+    decision: text().notNull(),
+    evidence: text().notNull(),
+    actorId: uuid('actor_id')
+      .notNull()
+      .references(() => members.id),
+    idempotencyKey: uuid('idempotency_key').notNull().unique(),
+    payloadHash: text('payload_hash').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    uniqueIndex('crm_product_release_revision_unique').on(
+      t.versionId,
+      t.revision,
+    ),
+  ],
+).enableRLS()
+export const commercialProductOrders = pgTable(
+  'crm_product_orders',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    versionId: uuid('version_id')
+      .notNull()
+      .references(() => commercialProductVersions.id),
+    customerHash: text('customer_hash').notNull(),
+    idempotencyKey: uuid('idempotency_key').notNull().unique(),
+    payloadHash: text('payload_hash').notNull(),
+    mode: text().notNull().default('stripe-test'),
+    amountMinor: integer('amount_minor').notNull(),
+    currency: text().notNull(),
+    offerSnapshot: jsonb('offer_snapshot')
+      .$type<Record<string, unknown>>()
+      .notNull(),
+    claimHash: text('claim_hash').notNull().unique(),
+    claimExpiresAt: timestamp('claim_expires_at', {
+      withTimezone: true,
+    }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    check('crm_product_order_test_only', sql`${t.mode} = 'stripe-test'`),
+    check('crm_product_order_positive', sql`${t.amountMinor} > 0`),
+  ],
+).enableRLS()
+export const commercialProductSessions = pgTable('crm_product_sessions', {
+  id: text().primaryKey(),
+  orderId: uuid('order_id')
+    .notNull()
+    .unique()
+    .references(() => commercialProductOrders.id),
+  accountId: text('account_id').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+}).enableRLS()
+export const commercialProductEvents = pgTable('crm_product_events', {
+  id: uuid().defaultRandom().primaryKey(),
+  orderId: uuid('order_id').references(() => commercialProductOrders.id),
+  versionId: uuid('version_id').references(() => commercialProductVersions.id),
+  providerEventId: text('provider_event_id').unique(),
+  economicKey: text('economic_key').unique(),
+  payloadHash: text('payload_hash').notNull(),
+  kind: text().notNull(),
+  amountMinor: integer('amount_minor').notNull().default(0),
+  details: jsonb().$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: timestamp('created_at', { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+}).enableRLS()
+export const commercialProductEntitlements = pgTable(
+  'crm_product_entitlements',
+  {
+    id: uuid().defaultRandom().primaryKey(),
+    orderId: uuid('order_id')
+      .notNull()
+      .references(() => commercialProductOrders.id),
+    versionId: uuid('version_id')
+      .notNull()
+      .references(() => commercialProductVersions.id),
+    customerHash: text('customer_hash').notNull(),
+    scope: text().notNull().default('parent-package-only'),
+    includedAssetOfferIds: jsonb('included_asset_offer_ids')
+      .$type<string[]>()
+      .notNull()
+      .default([]),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    uniqueIndex('crm_product_entitlement_unique').on(t.orderId, t.versionId),
+    check(
+      'crm_product_entitlement_parent_scope',
+      sql`${t.scope} = 'parent-package-only'`,
+    ),
+  ],
+).enableRLS()
+export const commercialProductDownloadTokens = pgTable(
+  'crm_product_download_tokens',
+  {
+    hash: text().primaryKey(),
+    entitlementId: uuid('entitlement_id')
+      .notNull()
+      .unique()
+      .references(() => commercialProductEntitlements.id),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    used: integer().notNull().default(0),
+    maximum: integer().notNull().default(3),
+  },
+  (t) => [
+    check(
+      'crm_product_download_bounds',
+      sql`${t.used} >= 0 AND ${t.used} <= ${t.maximum} AND ${t.maximum} BETWEEN 1 AND 3`,
+    ),
+  ],
+).enableRLS()
